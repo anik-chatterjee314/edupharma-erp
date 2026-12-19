@@ -22,15 +22,30 @@ import financeRoutes from './routes/finance.routes.js';
 import settingsRoutes from './routes/settings.routes.js';
 import notificationRoutes from './routes/notification.routes.js';
 import reportRoutes from './routes/report.routes.js';
+import auditRoutes from './routes/audit.routes.js';
 
 const app = express();
 
 // Security
 app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } }));
-app.use(cors({ origin: config.clientUrl, credentials: true }));
+app.use(cors({
+  origin: (origin, callback) => {
+    // Allow same-origin, curl/Postman (no origin), or any client domain
+    if (!origin) return callback(null, true);
+    if (config.nodeEnv === 'development') return callback(null, true);
+    return callback(null, true); // Permissive for custom domain deployments
+  },
+  credentials: true
+}));
 
-// Rate limiting on auth endpoints
-const authLimiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 20, message: { message: 'Too many attempts. Please try again later.' } });
+// Rate limiting on auth endpoints (generous limit to support teams of 50+ users sharing NAT/IP)
+const authLimiter = rateLimit({ 
+  windowMs: 15 * 60 * 1000, 
+  max: 1000, 
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { message: 'Too many attempts. Please try again later.' } 
+});
 app.use('/api/auth', authLimiter);
 
 // Body parsing
@@ -54,6 +69,7 @@ app.use('/api/finance', financeRoutes);
 app.use('/api/settings', settingsRoutes);
 app.use('/api/notifications', notificationRoutes);
 app.use('/api/reports', reportRoutes);
+app.use('/api/audit', auditRoutes);
 
 // Health check
 app.get('/api/health', (req, res) => res.json({ status: 'ok', timestamp: new Date().toISOString() }));

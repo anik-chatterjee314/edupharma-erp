@@ -9,17 +9,19 @@ const Notifications = () => {
   const { getNotificationsForStudent, markNotificationRead } = useApp();
   const [filter, setFilter] = useState('all'); // all, unread
 
+  const studentId = user?.studentId || user?.student?.id || user?.id;
+
   const notifications = useMemo(() => {
-    let notifs = getNotificationsForStudent(user?.id) || [];
+    let notifs = getNotificationsForStudent(studentId) || [];
     if (filter === 'unread') {
       notifs = notifs.filter(n => !n.read);
     }
     return notifs.sort((a, b) => new Date(b.date) - new Date(a.date));
-  }, [getNotificationsForStudent, user?.id, filter]);
+  }, [getNotificationsForStudent, studentId, filter]);
 
   const unreadCount = useMemo(() => {
-    return (getNotificationsForStudent(user?.id) || []).filter(n => !n.read).length;
-  }, [getNotificationsForStudent, user?.id]);
+    return (getNotificationsForStudent(studentId) || []).filter(n => !n.read).length;
+  }, [getNotificationsForStudent, studentId]);
 
   const getIcon = (type) => {
     switch (type) {

@@ -32,11 +32,11 @@ export const AppProvider = ({ children }) => {
   const [notifications, setNotifications] = useState([]);
   const [dataLoaded, setDataLoaded] = useState(false);
 
-  // Constants for dropdowns
-  const COURSES = useMemo(() => courses.map(c => c.name), [courses]);
-  const BATCHES = useMemo(() => batches.map(b => b.name), [batches]);
-  const SUBJECTS = useMemo(() => subjects.map(s => s.name), [subjects]);
-  const ACADEMIC_YEARS = ['2024-2025', '2025-2026', '2026-2027'];
+  // Constants for dropdowns ({ id, name } objects)
+  const COURSES = useMemo(() => courses, [courses]);
+  const BATCHES = useMemo(() => batches, [batches]);
+  const SUBJECTS = useMemo(() => subjects, [subjects]);
+  const ACADEMIC_YEARS = ['2024-25', '2025-26', '2026-27'];
 
   // ─── Load all data on authentication ───
   useEffect(() => {
@@ -63,7 +63,7 @@ export const AppProvider = ({ children }) => {
         // Admin: load everything
         const [
           studentsData, paymentsData, testsData,
-          incomeData, expensesData, remindersData, notifData
+          incomeData, expensesData, remindersData, notifData, docsData, materialsData
         ] = await Promise.all([
           api.get('/students'),
           api.get('/payments'),
@@ -72,33 +72,41 @@ export const AppProvider = ({ children }) => {
           api.get('/finance/expenses'),
           api.get('/reminders'),
           api.get('/notifications'),
+          api.get('/documents').catch(() => []),
+          api.get('/materials').catch(() => []),
         ]);
-        setStudents(studentsData);
-        setPayments(paymentsData);
+        setStudents(studentsData.data || studentsData);
+        setPayments(paymentsData.data || paymentsData);
         setTests(testsData);
         setIncome(incomeData);
         setExpenses(expensesData);
         setReminders(remindersData);
         setNotifications(notifData);
+        setDocuments(docsData || []);
+        setStudyMaterials(materialsData || []);
 
         // Load settings
         try {
           const settingsData = await api.get('/settings');
           setSettings(settingsData);
         } catch (e) { console.warn('Settings load failed:', e); }
-      } else if (user?.studentId || user?.student?.id) {
+      } else if (user?.studentId || user?.student?.id || user?.id) {
         // Student: load own data
         const studentId = user.studentId || user.student?.id || user.id;
-        const [paymentsData, docsData, materialsData, notifData] = await Promise.all([
+        const [paymentsData, docsData, materialsData, notifData, attData, testsData] = await Promise.all([
           api.get(`/payments/student/${studentId}`).catch(() => []),
           api.get(`/documents/student/${studentId}`).catch(() => []),
           api.get('/materials').catch(() => []),
           api.get('/notifications').catch(() => []),
+          api.get(`/attendance/student/${studentId}`).catch(() => []),
+          api.get('/tests').catch(() => []),
         ]);
-        setPayments(paymentsData);
+        setPayments(paymentsData.data || paymentsData);
         setDocuments(docsData);
         setStudyMaterials(materialsData);
         setNotifications(notifData);
+        setAttendance(Array.isArray(attData) ? attData : (attData?.data || []));
+        setTests(Array.isArray(testsData) ? testsData : (testsData?.data || []));
       }
 
       setDataLoaded(true);
@@ -112,16 +120,18 @@ export const AppProvider = ({ children }) => {
   const refreshStudents = useCallback(async () => {
     try {
       const data = await api.get('/students');
-      setStudents(data);
-      return data;
+      const list = data.data || data;
+      setStudents(list);
+      return list;
     } catch (e) { console.error(e); return students; }
   }, [students]);
 
   const refreshPayments = useCallback(async () => {
     try {
       const data = await api.get('/payments');
-      setPayments(data);
-      return data;
+      const list = data.data || data;
+      setPayments(list);
+      return list;
     } catch (e) { console.error(e); return payments; }
   }, [payments]);
 
@@ -198,20 +208,75 @@ export const AppProvider = ({ children }) => {
       totalFees,
       totalPaid,
       remaining,
+      remainingBalance: remaining,
       payments: studentPayments,
       status: remaining <= 0 ? 'Paid' : 'Pending',
     };
   }, [students, payments, user]);
 
+  // Alias for student Finance page compatibility
+  const getPaymentsForStudent = useCallback((studentId) => {
+    return payments.filter(p => p.studentId === studentId);
+  }, [payments]);
+
+  // Penalty config from settings
+  const penaltyConfig = useMemo(() => ({
+    type: settings?.penaltyType || 'daily',
+    amount: settings?.penaltyAmount || 50,
+    gracePeriodDays: settings?.gracePeriod || 7,
+    maxPenalty: settings?.maxPenalty || 2000,
+  }), [settings]);
+
   const getStudentAttendanceSummary = useCallback((studentId) => {
     const studentAtt = attendance.filter(a => a.studentId === studentId);
     const total = studentAtt.length;
     const present = studentAtt.filter(a => a.status === 'PRESENT').length;
+    const totalAbsent = total - present;
+    const overallPercentage = total > 0 ? Math.round((present / total) * 100) : 0;
+
+    // Build subject-wise summary
+    const subjectMap = {};
+    studentAtt.forEach(r => {
+      const key = r.subjectId;
+      if (!subjectMap[key]) {
+        subjectMap[key] = {
+          subjectId: key,
+          subjectName: r.subject?.name || key,
+          totalClasses: 0, present: 0, absent: 0,
+        };
+      }
+      subjectMap[key].totalClasses++;
+      if (r.status === 'PRESENT') subjectMap[key].present++;
+      else subjectMap[key].absent++;
+    });
+    const subjects = Object.values(subjectMap).map(s => ({
+      ...s,
+      percentage: s.totalClasses > 0 ? parseFloat(((s.present / s.totalClasses) * 100).toFixed(2)) : 0,
+    }));
+
+    // Build monthly attendance trend
+    const monthMap = {};
+    studentAtt.forEach(r => {
+      const month = r.date ? String(r.date).substring(0, 7) : null;
+      if (!month) return;
+      if (!monthMap[month]) monthMap[month] = { month, present: 0, total: 0 };
+      monthMap[month].total++;
+      if (r.status === 'PRESENT') monthMap[month].present++;
+    });
+    const monthlyData = Object.values(monthMap)
+      .sort((a, b) => a.month.localeCompare(b.month))
+      .map(m => ({
+        month: m.month,
+        percentage: m.total > 0 ? Math.round((m.present / m.total) * 100) : 0,
+      }));
+
     return {
       totalClasses: total,
-      present,
-      absent: total - present,
-      percentage: total > 0 ? Math.round((present / total) * 100) : 0,
+      totalPresent: present,
+      totalAbsent,
+      overallPercentage,
+      subjects,
+      monthlyData,
     };
   }, [attendance]);
 
@@ -220,17 +285,29 @@ export const AppProvider = ({ children }) => {
     const studentMarks = publishedTests.flatMap(t =>
       (t.marks || []).filter(m => m.studentId === studentId)
     );
-    const totalTests = studentMarks.length;
-    const avgPercentage = totalTests > 0
-      ? Math.round(studentMarks.reduce((sum, m) => sum + m.percentage, 0) / totalTests)
+    const taken = studentMarks.filter(m => m.status !== 'ABSENT');
+    const totalTests = publishedTests.length;
+    const avgPercentage = taken.length > 0
+      ? taken.reduce((sum, m) => sum + m.percentage, 0) / taken.length
       : 0;
-    const passed = studentMarks.filter(m => m.percentage >= 40).length;
+    const passed = taken.filter(m => m.percentage >= 40).length;
+    const best = taken.length > 0 ? Math.max(...taken.map(m => m.percentage)) : 0;
+    const lowest = taken.length > 0 ? Math.min(...taken.map(m => m.percentage)) : 0;
+    const ranks = taken.filter(m => m.rank).map(m => m.rank);
     return {
       totalTests,
-      avgPercentage,
+      taken: taken.length,
+      avgPercentage: Math.round(avgPercentage),
+      averageScore: Math.round(avgPercentage), // alias
       passed,
-      failed: totalTests - passed,
-      passRate: totalTests > 0 ? Math.round((passed / totalTests) * 100) : 0,
+      failed: taken.length - passed,
+      passRate: taken.length > 0 ? Math.round((passed / taken.length) * 100) : 0,
+      best: Math.round(best),
+      bestScore: Math.round(best), // alias
+      lowest: Math.round(lowest),
+      lowestScore: Math.round(lowest), // alias
+      testsTaken: taken.length,
+      rank: ranks.length > 0 ? Math.min(...ranks) : '-',
     };
   }, [tests]);
 
@@ -239,6 +316,15 @@ export const AppProvider = ({ children }) => {
   }, [notifications]);
 
   // ─── Tests & Marks ───
+  const refreshTests = useCallback(async () => {
+    try {
+      const data = await api.get('/tests');
+      const list = Array.isArray(data) ? data : (data?.data || []);
+      setTests(list);
+      return list;
+    } catch (e) { console.error(e); return tests; }
+  }, [tests]);
+
   const addTest = useCallback(async (testData) => {
     const result = await api.post('/tests', testData);
     setTests(prev => [...prev, result]);
@@ -272,9 +358,20 @@ export const AppProvider = ({ children }) => {
   }, []);
 
   // ─── Documents ───
+  const refreshDocuments = useCallback(async () => {
+    try {
+      const data = await api.get('/documents');
+      setDocuments(data || []);
+      return data;
+    } catch (e) {
+      console.error(e);
+      return documents;
+    }
+  }, [documents]);
+
   const addDocument = useCallback(async (formData) => {
     const result = await api.upload('/documents/upload', formData);
-    setDocuments(prev => [...prev, result]);
+    setDocuments(prev => [result, ...prev]);
     return result;
   }, []);
 
@@ -283,14 +380,25 @@ export const AppProvider = ({ children }) => {
     setDocuments(prev => prev.filter(d => d.id !== id));
   }, []);
 
-  const getDocumentsForStudent = useCallback(async (studentId) => {
-    return api.get(`/documents/student/${studentId}`);
-  }, []);
+  const getDocumentsForStudent = useCallback((studentId) => {
+    return documents.filter(d => d.studentId === studentId);
+  }, [documents]);
 
   // ─── Study Materials ───
+  const refreshStudyMaterials = useCallback(async () => {
+    try {
+      const data = await api.get('/materials');
+      setStudyMaterials(data || []);
+      return data;
+    } catch (e) {
+      console.error(e);
+      return studyMaterials;
+    }
+  }, [studyMaterials]);
+
   const addStudyMaterial = useCallback(async (formData) => {
     const result = await api.upload('/materials', formData);
-    setStudyMaterials(prev => [...prev, result]);
+    setStudyMaterials(prev => [result, ...prev]);
     return result;
   }, []);
 
@@ -426,15 +534,16 @@ export const AppProvider = ({ children }) => {
     // Synchronous summary helpers (for page compatibility)
     getStudentFeeSummary, getStudentAttendanceSummary,
     getStudentTestSummary, getNotificationsForStudent,
+    getPaymentsForStudent, penaltyConfig,
 
     // Tests
-    addTest, updateTest, publishTest, updateMarks, getTestResults,
+    addTest, updateTest, publishTest, updateMarks, getTestResults, refreshTests,
 
     // Documents
-    addDocument, deleteDocument, getDocumentsForStudent,
+    addDocument, deleteDocument, getDocumentsForStudent, refreshDocuments,
 
     // Study Materials
-    addStudyMaterial, deleteStudyMaterial,
+    addStudyMaterial, deleteStudyMaterial, refreshStudyMaterials,
 
     // Reminders
     addReminder, updateReminder, deleteReminder,

@@ -1,13 +1,14 @@
 import express from 'express';
 import { PrismaClient } from '@prisma/client';
 import { authenticate, adminOnly } from '../middleware/auth.js';
+import { logAudit } from '../utils/auditLog.js';
 
 const prisma = new PrismaClient();
 const router = express.Router();
 
 router.get('/', authenticate, adminOnly, async (req, res) => {
   try {
-    const { studentId, startDate, endDate, paymentMode } = req.query;
+    const { studentId, startDate, endDate, paymentMode, page = '1', limit = '50' } = req.query;
     
     const where = {};
     if (studentId) where.studentId = studentId;
@@ -18,17 +19,29 @@ router.get('/', authenticate, adminOnly, async (req, res) => {
       if (endDate) where.date.lte = endDate;
     }
 
-    const payments = await prisma.payment.findMany({
-      where,
-      include: {
-        student: {
-          select: { name: true, enrollmentNo: true, email: true, courseId: true, batchId: true }
-        }
-      },
-      orderBy: { date: 'desc' }
-    });
+    const pageNum = Math.max(1, parseInt(page));
+    const limitNum = Math.min(100, Math.max(1, parseInt(limit)));
+    const skip = (pageNum - 1) * limitNum;
 
-    res.json(payments);
+    const [payments, total] = await Promise.all([
+      prisma.payment.findMany({
+        where,
+        include: {
+          student: {
+            select: { name: true, enrollmentNo: true, email: true, courseId: true, batchId: true }
+          }
+        },
+        orderBy: { date: 'desc' },
+        skip,
+        take: limitNum
+      }),
+      prisma.payment.count({ where })
+    ]);
+
+    res.json({
+      data: payments,
+      pagination: { page: pageNum, limit: limitNum, total, totalPages: Math.ceil(total / limitNum) }
+    });
   } catch (error) {
     res.status(500).json({ message: 'Server error', error: error.message });
   }
@@ -84,8 +97,18 @@ router.get('/summary', authenticate, adminOnly, async (req, res) => {
       }
     });
 
-    // Mock monthly collection for simplicity (could be grouped in DB)
-    const monthlyCollection = [];
+    // Real monthly collection from payments (last 12 months)
+    const allPayments = await prisma.payment.findMany({
+      select: { date: true, amount: true }
+    });
+    const monthMap = {};
+    const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    allPayments.forEach(p => {
+      const d = new Date(p.date);
+      const key = `${monthNames[d.getMonth()]} ${d.getFullYear()}`;
+      monthMap[key] = (monthMap[key] || 0) + p.amount;
+    });
+    const monthlyCollection = Object.entries(monthMap).map(([month, amount]) => ({ month, amount })).slice(-12);
 
     res.json({ totalCollected, pendingFees, overdueCount, monthlyCollection });
   } catch (error) {
@@ -99,10 +122,48 @@ router.post('/', authenticate, adminOnly, async (req, res) => {
     
     const student = await prisma.student.findUnique({
       where: { id: studentId },
-      include: { payments: true }
+      include: { payments: true, feeSchedules: true }
     });
 
     if (!student) return res.status(404).json({ message: 'Student not found' });
+
+    // --- Penalty Calculation ---
+    let penalty = 0;
+    const settings = await prisma.academySettings.findFirst();
+    if (settings) {
+      // Find earliest overdue fee schedule
+      const today = new Date();
+      const overdueSchedule = student.feeSchedules
+        .filter(fs => fs.status !== 'PAID')
+        .sort((a, b) => a.dueDate.localeCompare(b.dueDate))[0];
+
+      if (overdueSchedule) {
+        const dueDate = new Date(overdueSchedule.dueDate);
+        const graceDays = settings.gracePeriod || 7;
+        const graceDeadline = new Date(dueDate);
+        graceDeadline.setDate(graceDeadline.getDate() + graceDays);
+
+        if (today > graceDeadline) {
+          const daysOverdue = Math.floor((today - graceDeadline) / (1000 * 60 * 60 * 24));
+          
+          if (settings.penaltyType === 'fixed') {
+            penalty = settings.penaltyAmount || 0;
+          } else if (settings.penaltyType === 'percentage') {
+            const previousPaidTemp = student.payments.reduce((sum, p) => sum + p.amount, 0);
+            const balanceTemp = student.totalFees - previousPaidTemp;
+            penalty = (balanceTemp * (settings.penaltyAmount || 0)) / 100;
+          } else {
+            // 'daily' (default)
+            penalty = daysOverdue * (settings.penaltyAmount || 50);
+          }
+
+          // Cap at maxPenalty
+          if (settings.maxPenalty && penalty > settings.maxPenalty) {
+            penalty = settings.maxPenalty;
+          }
+        }
+      }
+    }
 
     const receiptNo = `REC-${Date.now()}`;
     const previousPaid = student.payments.reduce((sum, p) => sum + p.amount, 0);
@@ -112,14 +173,28 @@ router.post('/', authenticate, adminOnly, async (req, res) => {
       data: {
         studentId,
         amount,
-        paymentMode,
-        remarks,
-        date: date ? new Date(date) : new Date(),
+        paymentMode: paymentMode || 'Cash',
+        remarks: remarks || '',
+        date: date || new Date().toISOString().split('T')[0],
         receiptNo,
-        remainingBalance
+        remainingBalance,
+        penalty,
+        generatedById: req.user.id
       }
     });
 
+    // Update fee schedule status if fully paid
+    if (remainingBalance <= 0) {
+      const pendingSchedules = student.feeSchedules.filter(fs => fs.status !== 'PAID');
+      for (const fs of pendingSchedules) {
+        await prisma.feeSchedule.update({
+          where: { id: fs.id },
+          data: { status: 'PAID' }
+        });
+      }
+    }
+
+    await logAudit(req.user.id, 'CREATE', 'Payment', payment.id, { receiptNo: payment.receiptNo, amount: payment.amount, penalty, studentId: payment.studentId });
     res.status(201).json(payment);
   } catch (error) {
     res.status(500).json({ message: 'Server error', error: error.message });

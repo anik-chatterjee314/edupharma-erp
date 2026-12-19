@@ -22,32 +22,34 @@ const createStorage = (subDir) => {
 };
 
 const fileFilter = (req, file, cb) => {
-  const allowedTypes = [
-    'image/jpeg', 'image/png', 'image/gif', 'image/webp',
-    'application/pdf',
-    'application/msword', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-    'application/vnd.ms-excel', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-    'application/vnd.ms-powerpoint', 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
-    'text/plain', 'text/csv',
-    'application/zip', 'application/x-rar-compressed'
+  // Allow common documents, images, archives, text files
+  const allowedExtensions = [
+    '.jpg', '.jpeg', '.png', '.gif', '.webp', '.svg',
+    '.pdf',
+    '.doc', '.docx',
+    '.xls', '.xlsx',
+    '.ppt', '.pptx',
+    '.txt', '.csv',
+    '.zip', '.rar', '.7z'
   ];
-
-  if (allowedTypes.includes(file.mimetype)) {
+  
+  const ext = path.extname(file.originalname).toLowerCase();
+  if (allowedExtensions.includes(ext) || file.mimetype.startsWith('image/') || file.mimetype.startsWith('application/')) {
     cb(null, true);
   } else {
-    cb(new Error(`File type ${file.mimetype} is not allowed`), false);
+    cb(new Error(`File type ${file.mimetype || ext} is not allowed. Supported formats: PDF, DOC, DOCX, XLS, XLSX, PPT, PPTX, JPG, PNG, TXT, CSV, ZIP.`), false);
   }
 };
 
 export const uploadDocument = multer({
   storage: createStorage('documents'),
-  limits: { fileSize: config.maxFileSize },
+  limits: { fileSize: 25 * 1024 * 1024 }, // 25MB
   fileFilter
 }).single('file');
 
 export const uploadMaterial = multer({
   storage: createStorage('materials'),
-  limits: { fileSize: config.maxFileSize },
+  limits: { fileSize: 50 * 1024 * 1024 }, // 50MB
   fileFilter
 }).single('file');
 

@@ -100,7 +100,7 @@ const FeeReceipt = () => {
             </div>
             <div>
               <p className="text-gray-500">Course / Batch</p>
-              <p className="font-bold text-gray-900">{user.course} / {user.batch}</p>
+              <p className="font-bold text-gray-900">{typeof user.course === 'object' ? user.course?.name : (user.course || 'N/A')} / {typeof user.batch === 'object' ? user.batch?.name : (user.batch || 'N/A')}</p>
             </div>
             <div>
               <p className="text-gray-500">Academic Year</p>

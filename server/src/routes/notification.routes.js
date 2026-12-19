@@ -15,7 +15,7 @@ router.get('/', authenticate, async (req, res) => {
             if (!student) return res.status(404).json({ message: 'Student not found' });
             where.studentId = student.id;
         } else if (studentId) {
-            where.studentId = parseInt(studentId);
+            where.studentId = studentId;
         }
 
         const notifications = await prisma.notification.findMany({
@@ -33,10 +33,10 @@ router.post('/', authenticate, adminOnly, async (req, res) => {
         const { studentId, title, message, type } = req.body;
         const notification = await prisma.notification.create({
             data: {
-                studentId: parseInt(studentId),
+                studentId: studentId,
                 title,
-                message,
-                type
+                message: message || "",
+                type: type || "General"
             }
         });
         res.status(201).json(notification);
@@ -47,7 +47,7 @@ router.post('/', authenticate, adminOnly, async (req, res) => {
 
 router.patch('/:id/read', authenticate, async (req, res) => {
     try {
-        const notificationId = parseInt(req.params.id);
+        const notificationId = req.params.id;
         const notification = await prisma.notification.findUnique({ where: { id: notificationId } });
         if (!notification) return res.status(404).json({ message: 'Notification not found' });
         
@@ -60,7 +60,7 @@ router.patch('/:id/read', authenticate, async (req, res) => {
         
         const updated = await prisma.notification.update({
             where: { id: notificationId },
-            data: { isRead: true }
+            data: { read: true }
         });
         res.json(updated);
     } catch (error) {
@@ -70,7 +70,7 @@ router.patch('/:id/read', authenticate, async (req, res) => {
 
 router.delete('/:id', authenticate, adminOnly, async (req, res) => {
     try {
-        await prisma.notification.delete({ where: { id: parseInt(req.params.id) } });
+        await prisma.notification.delete({ where: { id: req.params.id } });
         res.json({ message: 'Notification deleted successfully' });
     } catch (error) {
         res.status(500).json({ error: error.message });

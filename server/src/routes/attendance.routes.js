@@ -1,26 +1,27 @@
 import express from 'express';
 import { PrismaClient } from '@prisma/client';
 import { authenticate, adminOnly } from '../middleware/auth.js';
+import { logAudit } from '../utils/auditLog.js';
 
 const prisma = new PrismaClient();
 const router = express.Router();
 
 router.post('/mark', authenticate, adminOnly, async (req, res) => {
   try {
-    const records = req.body; 
+    const records = Array.isArray(req.body) ? req.body : (req.body?.records || []); 
     
-    if (!Array.isArray(records)) {
+    if (!Array.isArray(records) || records.length === 0) {
       return res.status(400).json({ message: 'Expected an array of records' });
     }
 
     const upsertPromises = records.map(record => {
-      const d = new Date(record.date);
+      const dateStr = record.date; // String format: '2026-10-01'
       return prisma.attendance.upsert({
         where: {
           studentId_subjectId_date: {
             studentId: record.studentId,
             subjectId: record.subjectId,
-            date: d
+            date: dateStr
           }
         },
         update: {
@@ -30,7 +31,7 @@ router.post('/mark', authenticate, adminOnly, async (req, res) => {
         create: {
           studentId: record.studentId,
           subjectId: record.subjectId,
-          date: d,
+          date: dateStr,
           status: record.status,
           markedById: req.user.id
         }
@@ -38,6 +39,14 @@ router.post('/mark', authenticate, adminOnly, async (req, res) => {
     });
 
     await Promise.all(upsertPromises);
+
+    const sample = records[0] || {};
+    await logAudit(req.user.id, 'MARK_ATTENDANCE', 'Attendance', null, {
+      count: records.length,
+      date: sample.date,
+      subjectId: sample.subjectId,
+    });
+
     res.json({ message: 'Attendance marked successfully' });
   } catch (error) {
     res.status(500).json({ message: 'Server error', error: error.message });
@@ -59,10 +68,8 @@ router.get('/student/:studentId', authenticate, async (req, res) => {
     const where = { studentId };
     if (subjectId) where.subjectId = subjectId;
     if (month) {
-      const [year, m] = month.split('-');
-      const startDate = new Date(year, m - 1, 1);
-      const endDate = new Date(year, m, 1);
-      where.date = { gte: startDate, lt: endDate };
+      // date is stored as string 'YYYY-MM-DD', so filter by prefix
+      where.date = { startsWith: month }; // month = '2026-10'
     }
 
     const records = await prisma.attendance.findMany({
@@ -148,14 +155,10 @@ router.get('/batch/:batchId', authenticate, adminOnly, async (req, res) => {
       return res.status(400).json({ message: 'subjectId and date are required' });
     }
 
-    const d = new Date(date);
-    const startOfDay = new Date(d.setHours(0,0,0,0));
-    const endOfDay = new Date(d.setHours(23,59,59,999));
-
     const records = await prisma.attendance.findMany({
       where: {
         subjectId,
-        date: { gte: startOfDay, lte: endOfDay },
+        date, // String match
         student: { batchId }
       },
       include: {

@@ -3,7 +3,7 @@ import { Outlet, NavLink, useNavigate } from 'react-router-dom';
 import { 
   LayoutDashboard, Users, CalendarCheck, IndianRupee, ClipboardList, 
   FileText, BookOpen, Bell, ShieldCheck, BarChart3, Settings2, 
-  LogOut, Menu, Search
+  LogOut, Menu, Search, Shield
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 
@@ -23,6 +23,7 @@ const AdminLayout = () => {
     { to: '/admin/reminders', icon: Bell, label: 'Reminders' },
     { to: '/admin/academy-finance', icon: ShieldCheck, label: 'Academy Finance', highlight: true },
     { to: '/admin/reports', icon: BarChart3, label: 'Reports' },
+    { to: '/admin/audit-log', icon: Shield, label: 'Audit Log' },
     { to: '/admin/settings', icon: Settings2, label: 'Settings' },
   ];
 
@@ -134,7 +135,14 @@ const AdminLayout = () => {
 
         {/* Page Content */}
         <main className="flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8">
-          <Outlet />
+          <React.Suspense fallback={
+            <div className="flex items-center justify-center min-h-[400px] text-gray-500">
+              <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary-600 mr-3" />
+              Loading...
+            </div>
+          }>
+            <Outlet />
+          </React.Suspense>
         </main>
       </div>
     </div>

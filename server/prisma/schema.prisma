@@ -300,3 +300,18 @@ model AcademySettings {
   gracePeriod        Int    @default(7)
   maxPenalty         Float  @default(2000)
 }
+
+// ─── Audit Log ────────────────────────────────────────────
+
+model AuditLog {
+  id          String   @id @default(uuid())
+  userId      String
+  action      String   // CREATE, UPDATE, DELETE, STATUS_CHANGE
+  entity      String   // Student, Payment, Attendance, Test, Mark, Document, StudyMaterial, Income, Expense, Reminder, Settings
+  entityId    String?
+  details     String   @default("") // JSON string with changed fields
+  ipAddress   String   @default("")
+  createdAt   DateTime @default(now())
+
+  user User @relation("AuditUser", fields: [userId], references: [id])
+}

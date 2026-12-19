@@ -12,5 +12,5 @@ export default {
   jwtExpiresIn: process.env.JWT_EXPIRES_IN || '7d',
   clientUrl: process.env.CLIENT_URL || 'http://localhost:3000',
   maxFileSize: parseInt(process.env.MAX_FILE_SIZE || '5242880'),
-  uploadDir: path.join(__dirname, '..', '..', process.env.UPLOAD_DIR || './uploads'),
+  uploadDir: path.resolve(path.join(__dirname, '..', '..'), process.env.UPLOAD_DIR || './uploads'),
 };

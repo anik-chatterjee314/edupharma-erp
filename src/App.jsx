@@ -1,3 +1,4 @@
+import { lazy } from 'react';
 import { BrowserRouter, Routes, Route, Navigate, Outlet } from 'react-router-dom';
 import { useAuth } from './contexts/AuthContext';
 
@@ -38,6 +39,8 @@ import Reminders from './pages/admin/Reminders';
 import AcademyFinance from './pages/admin/AcademyFinance';
 import Reports from './pages/admin/Reports';
 import AdminSettings from './pages/admin/AdminSettings';
+
+const AuditLog = lazy(() => import('./pages/admin/AuditLog'));
 
 // --- Route Guards ---
 
@@ -118,6 +121,7 @@ const App = () => {
             <Route path="/admin/reminders" element={<Reminders />} />
             <Route path="/admin/academy-finance" element={<AcademyFinance />} />
             <Route path="/admin/reports" element={<Reports />} />
+            <Route path="/admin/audit-log" element={<AuditLog />} />
             <Route path="/admin/settings" element={<AdminSettings />} />
           </Route>
         </Route>

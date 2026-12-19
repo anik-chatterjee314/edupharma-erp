@@ -3,6 +3,7 @@ import { useAuth } from '../../contexts/AuthContext';
 import { getInitials } from '../../utils/helpers';
 import toast from 'react-hot-toast';
 import { User, Mail, Phone, MapPin, Calendar, Book, Lock, Upload, Key } from 'lucide-react';
+import { api } from '../../services/api';
 
 const Profile = () => {
   const { user, updateProfile } = useAuth();
@@ -10,7 +11,10 @@ const Profile = () => {
 
   if (!user) return null;
 
-  const handlePhotoUpload = (e) => {
+  const courseName = typeof user.course === 'object' ? user.course?.name : (user.course || 'N/A');
+  const batchName = typeof user.batch === 'object' ? user.batch?.name : (user.batch || 'N/A');
+
+  const handlePhotoUpload = async (e) => {
     const file = e.target.files[0];
     if (file) {
       if (file.size > 2 * 1024 * 1024) {
@@ -18,12 +22,17 @@ const Profile = () => {
         return;
       }
       
-      const objectUrl = URL.createObjectURL(file);
-      if (updateProfile) {
-        updateProfile({ profilePhoto: objectUrl });
+      try {
+        const formData = new FormData();
+        formData.append('photo', file);
+        const res = await api.upload('/students/me/photo', formData);
+        
+        if (updateProfile) {
+          updateProfile({ profilePhoto: res?.profilePhoto || URL.createObjectURL(file) });
+        }
         toast.success('Profile photo updated successfully');
-      } else {
-        toast.success('Profile photo selected (mock)');
+      } catch (error) {
+        toast.error('Failed to upload photo');
       }
     }
   };
@@ -134,15 +143,15 @@ const Profile = () => {
                 <div className="bg-gray-50 p-4 rounded-lg border border-gray-100 space-y-4">
                   <div>
                     <label className="block text-sm text-gray-500 mb-1">Course</label>
-                    <p className="font-medium text-gray-900">{user.course}</p>
+                    <p className="font-medium text-gray-900">{courseName}</p>
                   </div>
                   <div>
                     <label className="block text-sm text-gray-500 mb-1">Batch</label>
-                    <p className="font-medium text-gray-900">{user.batch}</p>
+                    <p className="font-medium text-gray-900">{batchName}</p>
                   </div>
                   <div>
                     <label className="block text-sm text-gray-500 mb-1">Academic Year</label>
-                    <p className="font-medium text-gray-900">{user.academicYear}</p>
+                    <p className="font-medium text-gray-900">{user.academicYear || 'N/A'}</p>
                   </div>
                 </div>
               </div>
@@ -178,12 +187,12 @@ const Profile = () => {
                       </div>
                       <div>
                         <p className="text-xs text-gray-500">Course</p>
-                        <p className="font-medium text-gray-900 truncate" title={user.course}>{user.course}</p>
+                        <p className="font-medium text-gray-900 truncate" title={courseName}>{courseName}</p>
                       </div>
                     </div>
                   </div>
                   <div className="bg-gray-50 p-2 text-center border-t border-gray-100">
-                    <p className="text-xs text-gray-500">Valid for Academic Year {user.academicYear}</p>
+                    <p className="text-xs text-gray-500">Valid for Academic Year {user.academicYear || 'N/A'}</p>
                   </div>
                 </div>
               </div>

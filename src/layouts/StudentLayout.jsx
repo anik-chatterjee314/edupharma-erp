@@ -5,11 +5,16 @@ import {
   BookOpen, ClipboardList, Bell, Settings2, LogOut, Menu, X
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
+import { useApp } from '../contexts/AppContext';
 
 const StudentLayout = () => {
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const { user, logout } = useAuth();
+  const { getNotificationsForStudent } = useApp();
   const navigate = useNavigate();
+
+  const studentId = user?.studentId || user?.student?.id || user?.id;
+  const unreadCount = (getNotificationsForStudent?.(studentId) || []).filter(n => !n.read).length;
 
   const navItems = [
     { to: '/student/dashboard', icon: LayoutDashboard, label: 'Dashboard' },
@@ -19,7 +24,7 @@ const StudentLayout = () => {
     { to: '/student/attendance', icon: Calendar, label: 'Attendance' },
     { to: '/student/study-material', icon: BookOpen, label: 'Study Material' },
     { to: '/student/tests', icon: ClipboardList, label: 'Tests & Results' },
-    { to: '/student/notifications', icon: Bell, label: 'Notifications', badge: 3 },
+    { to: '/student/notifications', icon: Bell, label: 'Notifications', badge: unreadCount > 0 ? unreadCount : null },
     { to: '/student/settings', icon: Settings2, label: 'Settings' },
   ];
 

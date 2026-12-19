@@ -20,22 +20,30 @@ const Dashboard = () => {
     documents
   } = useApp();
 
-  const feeSummary = useMemo(() => getStudentFeeSummary(user?.id) || {}, [getStudentFeeSummary, user?.id]);
-  const attendanceSummary = useMemo(() => getStudentAttendanceSummary(user?.id) || {}, [getStudentAttendanceSummary, user?.id]);
-  const testSummary = useMemo(() => getStudentTestSummary(user?.id) || {}, [getStudentTestSummary, user?.id]);
-  const notifications = useMemo(() => getNotificationsForStudent(user?.id)?.filter(n => !n.read) || [], [getNotificationsForStudent, user?.id]);
+  const studentId = user?.studentId || user?.student?.id || user?.id;
+  const courseName = typeof user?.course === 'object' ? user.course?.name : (user?.course || 'N/A');
+  const batchName = typeof user?.batch === 'object' ? user.batch?.name : (user?.batch || 'N/A');
+
+  const feeSummary = useMemo(() => getStudentFeeSummary(studentId) || {}, [getStudentFeeSummary, studentId]);
+  const attendanceSummary = useMemo(() => getStudentAttendanceSummary(studentId) || {}, [getStudentAttendanceSummary, studentId]);
+  const testSummary = useMemo(() => getStudentTestSummary(studentId) || {}, [getStudentTestSummary, studentId]);
+  const notifications = useMemo(() => getNotificationsForStudent(studentId)?.filter(n => !n.read) || [], [getNotificationsForStudent, studentId]);
 
   const recentPayment = useMemo(() => {
-    return payments.filter(p => p.studentId === user?.id).sort((a, b) => new Date(b.date) - new Date(a.date))[0];
-  }, [payments, user?.id]);
+    return (payments || []).filter(p => p.studentId === studentId).sort((a, b) => new Date(b.date) - new Date(a.date))[0];
+  }, [payments, studentId]);
 
   const recentMaterial = useMemo(() => {
-    return studyMaterials.filter(m => m.course === user?.course && m.batch === user?.batch).sort((a, b) => new Date(b.uploadDate) - new Date(a.uploadDate))[0];
-  }, [studyMaterials, user]);
+    return (studyMaterials || []).filter(m => {
+      const matchesCourse = !m.courseId || m.courseId === user?.courseId || m.course?.name === courseName || m.course === courseName;
+      const matchesBatch = !m.batchId || m.batchId === user?.batchId || m.batch?.name === batchName || m.batch === batchName;
+      return matchesCourse && matchesBatch;
+    }).sort((a, b) => new Date(b.createdAt || b.uploadDate || 0) - new Date(a.createdAt || a.uploadDate || 0))[0];
+  }, [studyMaterials, user?.courseId, user?.batchId, courseName, batchName]);
 
   const recentDocument = useMemo(() => {
-    return documents.filter(d => d.studentId === user?.id).sort((a, b) => new Date(b.uploadDate) - new Date(a.uploadDate))[0];
-  }, [documents, user?.id]);
+    return (documents || []).filter(d => d.studentId === studentId).sort((a, b) => new Date(b.createdAt || b.uploadDate || 0) - new Date(a.createdAt || a.uploadDate || 0))[0];
+  }, [documents, studentId]);
 
   if (!user) return null;
 
@@ -47,9 +55,9 @@ const Dashboard = () => {
             <h1 className="text-2xl font-bold text-gray-900">Welcome, {user.name}</h1>
             <p className="text-gray-600 mt-1">
               Enrollment No: <span className="font-medium text-gray-900">{user.enrollmentNo}</span> | 
-              Course: <span className="font-medium text-gray-900">{user.course}</span> | 
-              Batch: <span className="font-medium text-gray-900">{user.batch}</span> | 
-              Academic Year: <span className="font-medium text-gray-900">{user.academicYear}</span>
+              Course: <span className="font-medium text-gray-900">{courseName}</span> | 
+              Batch: <span className="font-medium text-gray-900">{batchName}</span> | 
+              Academic Year: <span className="font-medium text-gray-900">{user.academicYear || 'N/A'}</span>
             </p>
           </div>
           {user.profilePhoto && (
@@ -139,7 +147,7 @@ const Dashboard = () => {
                 <CreditCard className="text-primary-600" size={24} />
                 <span className="text-sm font-medium text-gray-700">View Fees</span>
               </Link>
-              <Link to="/student/materials" className="flex flex-col items-center justify-center p-4 rounded-xl border border-gray-200 hover:border-primary-300 hover:bg-primary-50 transition-colors gap-2 text-center">
+              <Link to="/student/study-material" className="flex flex-col items-center justify-center p-4 rounded-xl border border-gray-200 hover:border-primary-300 hover:bg-primary-50 transition-colors gap-2 text-center">
                 <BookOpen className="text-primary-600" size={24} />
                 <span className="text-sm font-medium text-gray-700">Study Material</span>
               </Link>
@@ -152,7 +160,7 @@ const Dashboard = () => {
                 <span className="text-sm font-medium text-gray-700">Documents</span>
               </Link>
               {recentPayment && (
-                <Link to={`/student/receipt/${recentPayment.id}`} className="flex flex-col items-center justify-center p-4 rounded-xl border border-gray-200 hover:border-primary-300 hover:bg-primary-50 transition-colors gap-2 text-center">
+                <Link to={`/student/finance/receipt/${recentPayment.receiptNo || recentPayment.id}`} className="flex flex-col items-center justify-center p-4 rounded-xl border border-gray-200 hover:border-primary-300 hover:bg-primary-50 transition-colors gap-2 text-center">
                   <Download className="text-primary-600" size={24} />
                   <span className="text-sm font-medium text-gray-700">Latest Receipt</span>
                 </Link>

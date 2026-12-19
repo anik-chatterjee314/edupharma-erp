@@ -1,37 +1,52 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState, useEffect } from 'react';
 import { useAuth } from '../../contexts/AuthContext';
 import { useApp } from '../../contexts/AppContext';
 import { formatPercentage, getAttendanceColor } from '../../utils/helpers';
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
 import { Calendar as CalendarIcon, AlertTriangle, CheckCircle, XCircle } from 'lucide-react';
+import { api } from '../../services/api';
 
 const Attendance = () => {
   const { user } = useAuth();
   const { getStudentAttendanceSummary } = useApp();
+  const studentId = user?.studentId || user?.student?.id || user?.id;
 
-  const summary = useMemo(() => getStudentAttendanceSummary(user?.id) || {}, [getStudentAttendanceSummary, user?.id]);
+  const summary = useMemo(() => getStudentAttendanceSummary(studentId) || {}, [getStudentAttendanceSummary, studentId]);
   
   const subjects = summary.subjects || [];
   const monthlyData = summary.monthlyData || [];
   const overallPercentage = summary.overallPercentage || 0;
   const isBelowMinimum = overallPercentage < 75;
 
-  const lowAttendanceSubjects = subjects.filter(s => s.percentage < 75);
+  const lowAttendanceSubjects = subjects.filter(s => Number(s.percentage) < 75);
 
-  // Generate a mock calendar view for the current month
+  // Generate a calendar view for the current month
   const currentDate = new Date();
   const daysInMonth = new Date(currentDate.getFullYear(), currentDate.getMonth() + 1, 0).getDate();
   const firstDay = new Date(currentDate.getFullYear(), currentDate.getMonth(), 1).getDay();
   
+  const [attendanceRecords, setAttendanceRecords] = useState([]);
+  
+  useEffect(() => {
+    if (studentId) {
+      api.get('/attendance/student/' + studentId)
+        .then(res => setAttendanceRecords(Array.isArray(res) ? res : (res.data || [])))
+        .catch(console.error);
+    }
+  }, [studentId]);
+
   const calendarDays = Array.from({ length: 42 }, (_, i) => {
     const dayNumber = i - firstDay + 1;
     if (dayNumber > 0 && dayNumber <= daysInMonth) {
-      // Mock data: weekends empty, mostly present, some absent
-      const isWeekend = (i % 7 === 0) || (i % 7 === 6);
-      if (isWeekend) return { day: dayNumber, status: 'none' };
-      // Randomly assign present/absent for past days
+      const dateStr = new Date(currentDate.getFullYear(), currentDate.getMonth(), dayNumber, 12).toISOString().split('T')[0];
+      const record = attendanceRecords.find(r => r.date === dateStr || r.date?.startsWith(dateStr));
+      
+      if (record) {
+        return { day: dayNumber, status: record.status.toLowerCase() };
+      }
+      
       if (dayNumber <= currentDate.getDate()) {
-        return { day: dayNumber, status: Math.random() > 0.2 ? 'present' : 'absent' };
+        return { day: dayNumber, status: 'none' };
       }
       return { day: dayNumber, status: 'future' };
     }
@@ -185,16 +200,16 @@ const Attendance = () => {
                 <tbody className="divide-y divide-gray-200 text-sm">
                   {subjects.map((sub, index) => (
                     <tr key={index} className="hover:bg-gray-50 transition-colors">
-                      <td className="py-4 px-6 font-medium text-gray-900">{sub.subject}</td>
-                      <td className="py-4 px-6 text-center text-gray-600">{sub.total}</td>
-                      <td className="py-4 px-6 text-center text-emerald-600 font-medium">{sub.present}</td>
-                      <td className="py-4 px-6 text-center text-red-600 font-medium">{sub.absent}</td>
+                      <td className="py-4 px-6 font-medium text-gray-900">{sub.subjectName || sub.subject}</td>
+                      <td className="py-4 px-6 text-center text-gray-600">{sub.totalClasses ?? sub.total ?? 0}</td>
+                      <td className="py-4 px-6 text-center text-emerald-600 font-medium">{sub.present ?? 0}</td>
+                      <td className="py-4 px-6 text-center text-red-600 font-medium">{sub.absent ?? 0}</td>
                       <td className="py-4 px-6 text-right">
                         <div className="flex items-center justify-end gap-3">
-                          <span className={`font-bold ${sub.percentage >= 75 ? 'text-emerald-600' : sub.percentage >= 60 ? 'text-amber-600' : 'text-red-600'}`}>
+                          <span className={`font-bold ${Number(sub.percentage) >= 75 ? 'text-emerald-600' : Number(sub.percentage) >= 60 ? 'text-amber-600' : 'text-red-600'}`}>
                             {formatPercentage(sub.percentage)}
                           </span>
-                          {sub.percentage < 75 && <AlertTriangle size={16} className="text-red-500" title="Below minimum requirement" />}
+                          {Number(sub.percentage) < 75 && <AlertTriangle size={16} className="text-red-500" title="Below minimum requirement" />}
                         </div>
                       </td>
                     </tr>

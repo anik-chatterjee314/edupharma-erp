@@ -1,0 +1,25 @@
+services:
+  app:
+    build: .
+    container_name: edupharma_erp_app
+    restart: always
+    ports:
+      - "5000:5000"
+    environment:
+      - NODE_ENV=production
+      - PORT=5000
+      - DATABASE_URL=file:/app/data/dev.db
+      - JWT_SECRET=${JWT_SECRET:-change_this_to_a_long_random_secret}
+      - JWT_EXPIRES_IN=7d
+      - UPLOAD_DIR=/app/data/uploads
+    volumes:
+      - edupharma_data:/app/data
+    networks:
+      - edupharma_net
+
+volumes:
+  edupharma_data:
+
+networks:
+  edupharma_net:
+    driver: bridge

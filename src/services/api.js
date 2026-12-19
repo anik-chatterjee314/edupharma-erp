@@ -49,7 +49,7 @@ const request = async (endpoint, options = {}) => {
 export const api = {
   get: (endpoint) => request(endpoint),
   post: (endpoint, data) => request(endpoint, { method: 'POST', body: data instanceof FormData ? data : JSON.stringify(data) }),
-  put: (endpoint, data) => request(endpoint, { method: 'PUT', body: JSON.stringify(data) }),
+  put: (endpoint, data) => request(endpoint, { method: 'PUT', body: data instanceof FormData ? data : JSON.stringify(data) }),
   patch: (endpoint, data) => request(endpoint, { method: 'PATCH', body: data ? JSON.stringify(data) : undefined }),
   delete: (endpoint) => request(endpoint, { method: 'DELETE' }),
   upload: (endpoint, formData) => request(endpoint, { method: 'POST', body: formData }),

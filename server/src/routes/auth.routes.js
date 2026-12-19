@@ -57,7 +57,14 @@ router.post('/login', async (req, res) => {
 
     const user = await prisma.user.findUnique({
       where: { email: email.toLowerCase().trim() },
-      include: { student: true }
+      include: {
+        student: {
+          include: {
+            course: true,
+            batch: true
+          }
+        }
+      }
     });
 
     if (!user || !user.isActive) {
@@ -87,8 +94,15 @@ router.post('/login', async (req, res) => {
     
     let responseUser = { ...userWithoutPassword };
     if (user.role === 'STUDENT' && user.student) {
-      const { id: _sid, userId, ...studentFields } = user.student;
-      responseUser = { ...responseUser, ...studentFields };
+      responseUser = { 
+        ...responseUser, 
+        ...user.student, 
+        course: user.student.course?.name || '',
+        batch: user.student.batch?.name || '',
+        studentId: user.student.id,
+        id: user.student.id,
+        userId: user.id 
+      };
     }
 
     res.json({ token, user: responseUser });
@@ -135,8 +149,15 @@ router.get('/me', authenticate, async (req, res) => {
     let responseUser = { ...userWithoutPassword };
     
     if (user.role === 'STUDENT' && user.student) {
-      const { userId, ...studentFields } = user.student;
-      responseUser = { ...responseUser, ...studentFields };
+      responseUser = { 
+        ...responseUser, 
+        ...user.student, 
+        course: user.student.course?.name || '',
+        batch: user.student.batch?.name || '',
+        studentId: user.student.id,
+        id: user.student.id,
+        userId: user.id 
+      };
     }
 
     res.json({ user: responseUser });

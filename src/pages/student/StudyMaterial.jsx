@@ -7,43 +7,85 @@ import { Search, Filter, BookOpen, Download, FileText, FileVideo, FileArchive, E
 
 const StudyMaterial = () => {
   const { user } = useAuth();
-  const { studyMaterials, SUBJECTS } = useApp();
+  const { studyMaterials = [], SUBJECTS = [] } = useApp();
   
   const [searchTerm, setSearchTerm] = useState('');
   const [subjectFilter, setSubjectFilter] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('');
   const [previewMaterial, setPreviewMaterial] = useState(null);
 
-  // Filter materials for student's course and batch
+  // Materials are already pre-filtered for students on the backend GET /api/materials,
+  // or we filter by user's batchId/courseId or batch/course name
+  const courseName = typeof user?.course === 'object' ? user.course?.name : user?.course;
+  const batchName = typeof user?.batch === 'object' ? user.batch?.name : user?.batch;
+
   const myMaterials = useMemo(() => {
     if (!user) return [];
-    return studyMaterials.filter(m => m.course === user.course && m.batch === user.batch);
-  }, [studyMaterials, user]);
+    return studyMaterials.filter(m => {
+      // If student has courseId or batchId, match on ID or name
+      const matchesCourse = !m.courseId || m.courseId === user.courseId || m.course?.name === courseName || m.course === courseName;
+      const matchesBatch = !m.batchId || m.batchId === user.batchId || m.batch?.name === batchName || m.batch === batchName;
+      return matchesCourse && matchesBatch;
+    });
+  }, [studyMaterials, user, courseName, batchName]);
 
   const filteredMaterials = useMemo(() => {
     let result = myMaterials;
     if (subjectFilter) {
-      result = result.filter(m => m.subject === subjectFilter);
+      result = result.filter(m => (m.subject?.name || m.subject || m.subjectId) === subjectFilter);
     }
     if (categoryFilter) {
       result = result.filter(m => m.category === categoryFilter);
     }
     if (searchTerm) {
-      result = searchFilter(result, searchTerm, ['title', 'subject', 'topic', 'category']);
+      const term = searchTerm.toLowerCase().trim();
+      result = result.filter(m => {
+        const title = (m.title || '').toLowerCase();
+        const subject = (m.subject?.name || m.subject || '').toLowerCase();
+        const topic = (m.topic || '').toLowerCase();
+        const category = (m.category || '').toLowerCase();
+        return title.includes(term) || subject.includes(term) || topic.includes(term) || category.includes(term);
+      });
     }
-    return result.sort((a, b) => new Date(b.uploadDate) - new Date(a.uploadDate));
+    return result.sort((a, b) => new Date(b.createdAt || b.uploadDate || 0) - new Date(a.createdAt || a.uploadDate || 0));
   }, [myMaterials, searchTerm, subjectFilter, categoryFilter]);
 
-  const categories = [...new Set(myMaterials.map(m => m.category))];
+  const categories = useMemo(() => {
+    return [...new Set(myMaterials.map(m => m.category).filter(Boolean))];
+  }, [myMaterials]);
 
-  const handleDownload = (material) => {
-    toast.success(`Downloading ${material.title}...`);
+  const handleDownload = async (material) => {
+    try {
+      const token = localStorage.getItem('edupharma_token');
+      const response = await fetch(`/api/materials/${material.id}/download`, {
+        headers: token ? { Authorization: `Bearer ${token}` } : {}
+      });
+      if (!response.ok) throw new Error('Download failed');
+      const blob = await response.blob();
+      const url = window.URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      let filename = material.title || 'material';
+      const ext = material.fileType?.includes('pdf') ? '.pdf' : (material.filePath ? ('.' + material.filePath.split('.').pop()) : '');
+      if (ext && !filename.toLowerCase().endsWith(ext.toLowerCase())) {
+        filename += ext;
+      }
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.URL.revokeObjectURL(url);
+      toast.success(`Downloaded ${material.title}`);
+    } catch (err) {
+      toast.error(err.message || 'Failed to download material');
+    }
   };
 
-  const getFileIcon = (type) => {
-    if (type.includes('pdf')) return <FileText className="text-red-500" size={24} />;
-    if (type.includes('video')) return <FileVideo className="text-purple-500" size={24} />;
-    if (type.includes('zip')) return <FileArchive className="text-amber-500" size={24} />;
+  const getFileIcon = (type = '') => {
+    const lower = (type || '').toLowerCase();
+    if (lower.includes('pdf')) return <FileText className="text-red-500" size={24} />;
+    if (lower.includes('video')) return <FileVideo className="text-purple-500" size={24} />;
+    if (lower.includes('zip') || lower.includes('rar')) return <FileArchive className="text-amber-500" size={24} />;
     return <FileText className="text-blue-500" size={24} />;
   };
 
@@ -75,9 +117,10 @@ const StudyMaterial = () => {
                 className="border border-gray-300 rounded-lg px-4 py-2 focus:ring-2 focus:ring-primary-500 focus:border-primary-500 w-full sm:w-auto"
               >
                 <option value="">All Subjects</option>
-                {SUBJECTS.map(sub => (
-                  <option key={sub} value={sub}>{sub}</option>
-                ))}
+                {SUBJECTS.map(sub => {
+                  const val = typeof sub === 'string' ? sub : (sub.name || sub.id);
+                  return <option key={sub.id || val} value={val}>{val}</option>;
+                })}
               </select>
             </div>
             <select
@@ -100,7 +143,7 @@ const StudyMaterial = () => {
                 <div className="p-5 flex-1">
                   <div className="flex justify-between items-start mb-3">
                     <span className="bg-primary-50 text-primary-700 px-2.5 py-1 rounded-md text-xs font-semibold uppercase tracking-wider">
-                      {material.subject}
+                      {material.subject?.name || material.subject || 'General'}
                     </span>
                     <span className="bg-gray-100 text-gray-600 px-2 py-1 rounded text-xs font-medium">
                       {material.category}
@@ -109,14 +152,15 @@ const StudyMaterial = () => {
                   <h3 className="text-lg font-bold text-gray-900 mb-1 group-hover:text-primary-600 transition-colors line-clamp-2">
                     {material.title}
                   </h3>
-                  <p className="text-sm text-gray-600 mb-4 line-clamp-1">Topic: {material.topic}</p>
+                  {material.topic && <p className="text-sm text-gray-600 mb-2 line-clamp-1">Topic: {material.topic}</p>}
+                  {material.description && <p className="text-xs text-gray-500 mb-4 line-clamp-2">{material.description}</p>}
                   
                   <div className="flex items-center gap-3 text-sm text-gray-500 mt-auto pt-4 border-t border-gray-100">
                     <div className="flex items-center gap-1.5">
                       {getFileIcon(material.fileType)}
-                      <span>{getFileSizeString(material.size)}</span>
+                      <span>{getFileSizeString(material.fileSize || material.size || 0)}</span>
                     </div>
-                    <span className="ml-auto">{formatDate(material.uploadDate)}</span>
+                    <span className="ml-auto">{formatDate(material.createdAt || material.uploadDate)}</span>
                   </div>
                 </div>
                 <div className="bg-gray-50 px-5 py-3 border-t border-gray-200 flex gap-3">
@@ -124,7 +168,7 @@ const StudyMaterial = () => {
                     onClick={() => setPreviewMaterial(material)}
                     className="flex-1 flex items-center justify-center gap-2 bg-white border border-gray-300 text-gray-700 py-2 rounded-lg hover:bg-gray-50 transition-colors text-sm font-medium"
                   >
-                    <Eye size={16} /> Preview
+                    <Eye size={16} /> Details
                   </button>
                   <button
                     onClick={() => handleDownload(material)}
@@ -152,7 +196,7 @@ const StudyMaterial = () => {
       {/* Preview Modal */}
       {previewMaterial && (
         <div className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-xl shadow-xl w-full max-w-3xl overflow-hidden flex flex-col max-h-[90vh]">
+          <div className="bg-white rounded-xl shadow-xl w-full max-w-lg overflow-hidden flex flex-col max-h-[90vh]">
             <div className="flex justify-between items-center p-4 border-b border-gray-200">
               <h3 className="text-lg font-bold text-gray-900 truncate pr-4">{previewMaterial.title}</h3>
               <button 
@@ -163,32 +207,36 @@ const StudyMaterial = () => {
               </button>
             </div>
             
-            <div className="flex-1 bg-gray-100 p-6 flex flex-col items-center justify-center min-h-[400px]">
-              <div className="bg-white p-8 rounded-xl shadow-sm text-center max-w-md w-full">
-                <div className="mb-6 flex justify-center">
-                  {getFileIcon(previewMaterial.fileType)}
+            <div className="p-6 space-y-4">
+              <div className="flex items-center gap-3 p-4 bg-gray-50 rounded-lg">
+                {getFileIcon(previewMaterial.fileType)}
+                <div>
+                  <h4 className="font-bold text-gray-900">{previewMaterial.title}</h4>
+                  <p className="text-xs text-gray-500">{getFileSizeString(previewMaterial.fileSize || previewMaterial.size || 0)}</p>
                 </div>
-                <h4 className="text-xl font-bold text-gray-900 mb-2">{previewMaterial.title}</h4>
-                <div className="space-y-2 text-sm text-gray-600 mb-8">
-                  <p><span className="font-medium">Subject:</span> {previewMaterial.subject}</p>
-                  <p><span className="font-medium">Topic:</span> {previewMaterial.topic}</p>
-                  <p><span className="font-medium">Type:</span> {previewMaterial.category}</p>
-                  <p><span className="font-medium">Size:</span> {getFileSizeString(previewMaterial.size)}</p>
-                </div>
-                
-                <button
-                  onClick={() => {
-                    handleDownload(previewMaterial);
-                    setPreviewMaterial(null);
-                  }}
-                  className="w-full flex items-center justify-center gap-2 bg-primary-600 text-white py-3 rounded-lg hover:bg-primary-700 transition-colors font-medium"
-                >
-                  <Download size={18} /> Download to View
-                </button>
-                <p className="text-xs text-gray-500 mt-4 text-center">
-                  Preview in browser is simulated for this demo.
-                </p>
               </div>
+              <div className="space-y-2 text-sm text-gray-600">
+                <p><span className="font-medium text-gray-700">Subject:</span> {previewMaterial.subject?.name || previewMaterial.subject || 'General'}</p>
+                {previewMaterial.topic && <p><span className="font-medium text-gray-700">Topic:</span> {previewMaterial.topic}</p>}
+                <p><span className="font-medium text-gray-700">Category:</span> {previewMaterial.category}</p>
+                {previewMaterial.description && (
+                  <div>
+                    <span className="font-medium text-gray-700">Description:</span>
+                    <p className="mt-1 text-gray-600 bg-gray-50 p-2 rounded">{previewMaterial.description}</p>
+                  </div>
+                )}
+                <p><span className="font-medium text-gray-700">Date:</span> {formatDate(previewMaterial.createdAt || previewMaterial.uploadDate)}</p>
+              </div>
+              
+              <button
+                onClick={() => {
+                  handleDownload(previewMaterial);
+                  setPreviewMaterial(null);
+                }}
+                className="w-full flex items-center justify-center gap-2 bg-primary-600 text-white py-3 rounded-lg hover:bg-primary-700 transition-colors font-medium"
+              >
+                <Download size={18} /> Download Material
+              </button>
             </div>
           </div>
         </div>
