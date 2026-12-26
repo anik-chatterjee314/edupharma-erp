@@ -1,10 +1,9 @@
 import express from 'express';
-import fs from 'fs';
-import path from 'path';
 import { PrismaClient } from '@prisma/client';
 import { authenticate, adminOnly } from '../middleware/auth.js';
 import { logAudit } from '../utils/auditLog.js';
 import { sendTestEmail } from '../utils/mailer.js';
+import { deleteStoredFile } from '../utils/storage.js';
 
 const prisma = new PrismaClient();
 const router = express.Router();
@@ -214,19 +213,14 @@ router.delete('/subjects/:id', authenticate, adminOnly, async (req, res) => {
             });
         }
 
-        // Remove linked study material files from disk if force deleting
+        // Remove linked study material files (Cloudinary or local disk) if force deleting
         if (materialCount > 0) {
             const materials = await prisma.studyMaterial.findMany({
                 where: { subjectId: id },
                 select: { filePath: true },
             });
             for (const mat of materials) {
-                if (mat.filePath) {
-                    const abs = path.resolve(mat.filePath);
-                    if (fs.existsSync(abs)) {
-                        try { fs.unlinkSync(abs); } catch {}
-                    }
-                }
+                await deleteStoredFile(mat.filePath);
             }
         }
 

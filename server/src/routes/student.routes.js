@@ -6,6 +6,7 @@ import bcrypt from 'bcryptjs';
 import { authenticate, adminOnly } from '../middleware/auth.js';
 import { uploadPhoto } from '../middleware/upload.js';
 import { logAudit } from '../utils/auditLog.js';
+import { persistUploadedFile, deleteStoredFile, isRemoteUrl } from '../utils/storage.js';
 
 const prisma = new PrismaClient();
 const router = express.Router();
@@ -182,7 +183,7 @@ router.post('/', authenticate, adminOnly, async (req, res) => {
   }
 });
 
-router.put('/me/photo', authenticate, uploadPhoto, async (req, res) => {
+const handlePhotoUpload = async (req, res) => {
   try {
     if (!req.file) {
       return res.status(400).json({ message: 'No photo uploaded' });
@@ -193,16 +194,34 @@ router.put('/me/photo', authenticate, uploadPhoto, async (req, res) => {
       return res.status(404).json({ message: 'Student profile not found' });
     }
 
+    const stored = await persistUploadedFile(req.file, 'edupharma/photos', 'image');
+    const photoUrl = isRemoteUrl(stored.storedPath)
+      ? stored.storedPath
+      : `/uploads/photos/${path.basename(stored.storedPath)}`;
+
+    // Clean up old photo if replaced
+    if (student.profilePhoto && student.profilePhoto !== photoUrl) {
+      if (isRemoteUrl(student.profilePhoto)) {
+        await deleteStoredFile(student.profilePhoto);
+      } else if (student.profilePhoto.startsWith('/uploads/')) {
+        const oldPath = path.resolve(process.cwd(), student.profilePhoto.replace(/^\//, ''));
+        if (fs.existsSync(oldPath)) { try { fs.unlinkSync(oldPath); } catch {} }
+      }
+    }
+
     const updatedStudent = await prisma.student.update({
       where: { userId: req.user.id },
-      data: { profilePhoto: req.file.path }
+      data: { profilePhoto: photoUrl }
     });
 
     res.json(updatedStudent);
   } catch (error) {
     res.status(500).json({ message: 'Server error', error: error.message });
   }
-});
+};
+
+router.put('/me/photo', authenticate, uploadPhoto, handlePhotoUpload);
+router.post('/me/photo', authenticate, uploadPhoto, handlePhotoUpload);
 
 router.put('/:id', authenticate, adminOnly, async (req, res) => {
   try {
@@ -313,21 +332,20 @@ router.delete('/:id', authenticate, adminOnly, async (req, res) => {
     });
     if (!student) return res.status(404).json({ message: 'Student not found' });
 
-    // Delete uploaded document files from disk
+    // Delete uploaded document files (Cloudinary or local disk)
     for (const doc of student.documents || []) {
-      if (doc.filePath) {
-        const abs = path.resolve(doc.filePath);
-        if (fs.existsSync(abs)) {
-          try { fs.unlinkSync(abs); } catch {}
-        }
-      }
+      await deleteStoredFile(doc.filePath);
     }
 
-    // Delete profile photo from disk if local file
-    if (student.profilePhoto && student.profilePhoto.startsWith('/uploads/')) {
-      const photoPath = path.resolve(process.cwd(), student.profilePhoto.replace(/^\//, ''));
-      if (fs.existsSync(photoPath)) {
-        try { fs.unlinkSync(photoPath); } catch {}
+    // Delete profile photo (Cloudinary or local disk)
+    if (student.profilePhoto) {
+      if (isRemoteUrl(student.profilePhoto)) {
+        await deleteStoredFile(student.profilePhoto);
+      } else if (student.profilePhoto.startsWith('/uploads/')) {
+        const photoPath = path.resolve(process.cwd(), student.profilePhoto.replace(/^\//, ''));
+        if (fs.existsSync(photoPath)) {
+          try { fs.unlinkSync(photoPath); } catch {}
+        }
       }
     }
 

@@ -25,6 +25,7 @@ import reportRoutes from './routes/report.routes.js';
 import auditRoutes from './routes/audit.routes.js';
 
 const app = express();
+app.set('trust proxy', 1); // Required behind Render / reverse proxies for rate-limiting & HTTPS URLs
 
 // Security
 app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } }));

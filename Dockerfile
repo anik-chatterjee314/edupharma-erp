@@ -24,13 +24,12 @@ RUN cd server && npm install && npx prisma generate
 COPY server ./server
 COPY --from=frontend-builder /app/dist ./dist
 
-# Create persistent data directory (mount a single volume here on Railway/Render)
-RUN mkdir -p /app/data/uploads
+# Ensure temporary uploads directory exists (used as staging buffer before Cloudinary upload or local fallback)
+RUN mkdir -p /app/server/uploads/documents /app/server/uploads/materials /app/server/uploads/photos
 
 EXPOSE 5000
 ENV NODE_ENV=production
 ENV PORT=5000
-ENV DATABASE_URL=file:/app/data/dev.db
-ENV UPLOAD_DIR=/app/data/uploads
+ENV UPLOAD_DIR=./uploads
 
-CMD ["sh", "-c", "mkdir -p /app/data/uploads && cd /app/server && npx prisma db push --skip-generate && node prisma/init-if-empty.js && exec node src/index.js"]
+CMD ["sh", "-c", "cd /app/server && npx prisma db push --skip-generate && node prisma/init-if-empty.js && exec node src/index.js"]

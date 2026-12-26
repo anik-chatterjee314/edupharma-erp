@@ -3,8 +3,7 @@ import { PrismaClient } from '@prisma/client';
 import { authenticate, adminOnly } from '../middleware/auth.js';
 import { uploadMaterial } from '../middleware/upload.js';
 import { logAudit } from '../utils/auditLog.js';
-import fs from 'fs';
-import path from 'path';
+import { persistUploadedFile, deleteStoredFile, streamStoredFile } from '../utils/storage.js';
 
 const prisma = new PrismaClient();
 const router = express.Router();
@@ -53,6 +52,9 @@ router.post('/', authenticate, adminOnly, uploadMaterial, async (req, res) => {
         
         if (!file) return res.status(400).json({ message: 'File is required' });
 
+        const resourceType = file.mimetype?.startsWith('image/') ? 'image' : 'raw';
+        const stored = await persistUploadedFile(file, 'edupharma/materials', resourceType);
+
         const material = await prisma.studyMaterial.create({
             data: {
                 title,
@@ -62,9 +64,9 @@ router.post('/', authenticate, adminOnly, uploadMaterial, async (req, res) => {
                 subjectId: subjectId || null,
                 batchId: batchId || null,
                 courseId: courseId || null,
-                filePath: file.path,
-                fileType: file.mimetype,
-                fileSize: file.size,
+                filePath: stored.storedPath,
+                fileType: stored.fileType,
+                fileSize: stored.fileSize,
                 uploadedById: req.user.id
             },
             include: { subject: true, batch: true, course: true }
@@ -105,9 +107,7 @@ router.delete('/:id', authenticate, adminOnly, async (req, res) => {
         const material = await prisma.studyMaterial.findUnique({ where: { id: req.params.id } });
         if (!material) return res.status(404).json({ message: 'Material not found' });
         
-        if (material.filePath && fs.existsSync(material.filePath)) {
-            fs.unlinkSync(material.filePath);
-        }
+        await deleteStoredFile(material.filePath);
 
         await prisma.studyMaterial.delete({ where: { id: req.params.id } });
         await logAudit(req.user.id, 'DELETE', 'StudyMaterial', req.params.id, { title: material.title });
@@ -122,24 +122,12 @@ router.get('/:id/download', authenticate, async (req, res) => {
         const material = await prisma.studyMaterial.findUnique({ where: { id: req.params.id } });
         if (!material) return res.status(404).json({ message: 'Material not found' });
         
-        const absolutePath = path.resolve(material.filePath);
-        if (!fs.existsSync(absolutePath)) {
-            return res.status(404).json({ message: 'File not found on server' });
-        }
-
-        const ext = path.extname(material.filePath) || '';
-        let downloadName = material.title || 'material';
-        if (!downloadName.endsWith(ext) && ext) {
-            downloadName += ext;
-        }
-
-        const stat = fs.statSync(absolutePath);
-        res.setHeader('Content-Type', material.fileType || 'application/octet-stream');
-        res.setHeader('Content-Length', stat.size);
-        res.setHeader('Content-Disposition', `attachment; filename="${encodeURIComponent(downloadName)}"`);
-
-        const stream = fs.createReadStream(absolutePath);
-        stream.pipe(res);
+        await streamStoredFile({
+            res,
+            filePath: material.filePath,
+            fileName: material.title || 'material',
+            fileType: material.fileType,
+        });
     } catch (error) {
         res.status(500).json({ error: error.message });
     }

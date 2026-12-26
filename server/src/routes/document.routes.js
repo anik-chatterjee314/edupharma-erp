@@ -1,10 +1,10 @@
 import express from 'express';
 import fs from 'fs';
-import path from 'path';
 import { PrismaClient } from '@prisma/client';
 import { authenticate, adminOnly } from '../middleware/auth.js';
 import { uploadDocument } from '../middleware/upload.js';
 import { logAudit } from '../utils/auditLog.js';
+import { persistUploadedFile, deleteStoredFile, streamStoredFile } from '../utils/storage.js';
 
 const prisma = new PrismaClient();
 const router = express.Router();
@@ -99,14 +99,17 @@ router.post('/upload', authenticate, uploadDocument, async (req, res) => {
       return res.status(400).json({ message: 'studentId, name, and category are required' });
     }
 
+    const resourceType = req.file.mimetype?.startsWith('image/') ? 'image' : 'raw';
+    const stored = await persistUploadedFile(req.file, 'edupharma/documents', resourceType);
+
     const document = await prisma.document.create({
       data: {
         studentId,
         name,
         category,
-        filePath: req.file.path,
-        fileType: req.file.mimetype,
-        fileSize: req.file.size,
+        filePath: stored.storedPath,
+        fileType: stored.fileType,
+        fileSize: stored.fileSize,
         status: status || 'VERIFIED',
         uploadedById: req.user.id
       },
@@ -154,24 +157,12 @@ router.get('/:id/download', authenticate, async (req, res) => {
       }
     }
 
-    const absolutePath = path.resolve(document.filePath);
-    if (!fs.existsSync(absolutePath)) {
-      return res.status(404).json({ message: 'File not found on server' });
-    }
-
-    const ext = path.extname(document.filePath) || '';
-    let downloadName = document.name || 'document';
-    if (!downloadName.endsWith(ext) && ext) {
-      downloadName += ext;
-    }
-
-    const stat = fs.statSync(absolutePath);
-    res.setHeader('Content-Type', document.fileType || 'application/octet-stream');
-    res.setHeader('Content-Length', stat.size);
-    res.setHeader('Content-Disposition', `attachment; filename="${encodeURIComponent(downloadName)}"`);
-
-    const stream = fs.createReadStream(absolutePath);
-    stream.pipe(res);
+    await streamStoredFile({
+      res,
+      filePath: document.filePath,
+      fileName: document.name || 'document',
+      fileType: document.fileType,
+    });
   } catch (error) {
     res.status(500).json({ message: 'Server error', error: error.message });
   }
@@ -202,10 +193,7 @@ router.delete('/:id', authenticate, adminOnly, async (req, res) => {
       return res.status(404).json({ message: 'Document not found' });
     }
 
-    const absolutePath = path.resolve(document.filePath);
-    if (fs.existsSync(absolutePath)) {
-      fs.unlinkSync(absolutePath);
-    }
+    await deleteStoredFile(document.filePath);
 
     await prisma.document.delete({ where: { id: req.params.id } });
     
