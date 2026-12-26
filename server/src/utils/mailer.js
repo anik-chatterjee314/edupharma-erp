@@ -1,30 +1,62 @@
 import nodemailer from 'nodemailer';
+import { PrismaClient } from '@prisma/client';
 
-function isSmtpConfigured() {
-  return Boolean(
-    process.env.SMTP_HOST &&
-    process.env.SMTP_USER &&
-    process.env.SMTP_PASS
-  );
-}
+const prisma = new PrismaClient();
 
-function createTransporter() {
-  const port = parseInt(process.env.SMTP_PORT || '587', 10);
-  const secure = process.env.SMTP_SECURE === 'true' || port === 465;
+export async function getEmailConfig() {
+  let db = null;
+  try {
+    db = await prisma.academySettings.findFirst({
+      select: {
+        appUrl: true,
+        smtpHost: true,
+        smtpPort: true,
+        smtpSecure: true,
+        smtpUser: true,
+        smtpPass: true,
+        smtpFrom: true,
+      },
+    });
+  } catch {
+    // Fallback to env if DB read fails
+  }
 
-  return nodemailer.createTransport({
-    host: process.env.SMTP_HOST,
+  const host = (db?.smtpHost || process.env.SMTP_HOST || '').trim();
+  const port = Number(db?.smtpPort || process.env.SMTP_PORT || 587);
+  const secure = db?.smtpHost
+    ? Boolean(db.smtpSecure || port === 465)
+    : (process.env.SMTP_SECURE === 'true' || port === 465);
+  const user = (db?.smtpUser || process.env.SMTP_USER || '').trim();
+  const pass = (db?.smtpPass || process.env.SMTP_PASS || '').trim();
+  const from = (db?.smtpFrom || process.env.SMTP_FROM || user || 'no-reply@edupharmaacademy.in').trim();
+  const appUrl = (db?.appUrl || process.env.APP_URL || '').trim();
+
+  return {
+    configured: Boolean(host && user && pass),
+    host,
     port,
     secure,
+    user,
+    pass,
+    from,
+    appUrl,
+  };
+}
+
+function createTransporter(cfg) {
+  return nodemailer.createTransport({
+    host: cfg.host,
+    port: cfg.port,
+    secure: cfg.secure,
     auth: {
-      user: process.env.SMTP_USER,
-      pass: process.env.SMTP_PASS,
+      user: cfg.user,
+      pass: cfg.pass,
     },
   });
 }
 
 export async function sendPasswordResetEmail({ to, resetUrl }) {
-  const from = process.env.SMTP_FROM || process.env.SMTP_USER || 'no-reply@edupharmaacademy.in';
+  const cfg = await getEmailConfig();
   const subject = 'Reset Your Password — EduPharma Academy ERP';
 
   const text = [
@@ -62,16 +94,37 @@ export async function sendPasswordResetEmail({ to, resetUrl }) {
     </div>
   `;
 
-  if (!isSmtpConfigured()) {
-    console.warn('\n⚠️  SMTP is not configured in server/.env (SMTP_HOST, SMTP_USER, SMTP_PASS).');
+  if (!cfg.configured) {
+    console.warn('\n⚠️  SMTP is not configured (Admin → Settings → Email Setup or server/.env).');
     console.warn(`📧  [DEV PREVIEW] Password reset link for ${to}:`);
     console.warn(`    ${resetUrl}\n`);
     return { sent: false, previewOnly: true };
   }
 
-  const transporter = createTransporter();
-  await transporter.sendMail({ from, to, subject, text, html });
+  const transporter = createTransporter(cfg);
+  await transporter.sendMail({ from: cfg.from, to, subject, text, html });
   return { sent: true, previewOnly: false };
 }
 
-export { isSmtpConfigured };
+export async function sendTestEmail({ to }) {
+  const cfg = await getEmailConfig();
+  if (!cfg.configured) {
+    throw new Error('Please fill in SMTP Host, Email Address, and App Password, then click Save first.');
+  }
+  const transporter = createTransporter(cfg);
+  await transporter.sendMail({
+    from: cfg.from,
+    to,
+    subject: 'Test Email — EduPharma Academy ERP',
+    text: 'Your EduPharma Academy ERP email settings are working! Password reset emails are now active.',
+    html: `
+      <div style="font-family: Arial, sans-serif; max-width: 520px; margin: 0 auto; padding: 24px; border: 1px solid #e5e7eb; border-radius: 12px; color: #111827;">
+        <h2 style="margin: 0 0 12px; color: #0e7490;">✅ Email Setup Working!</h2>
+        <p style="font-size: 14px; line-height: 1.6; margin: 0;">
+          Your EduPharma Academy ERP SMTP settings are connected properly. Password reset links will now be delivered to users' inboxes.
+        </p>
+      </div>
+    `,
+  });
+  return { sent: true };
+}

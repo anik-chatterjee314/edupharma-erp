@@ -4,7 +4,7 @@ import { PrismaClient } from '@prisma/client';
 import bcrypt from 'bcryptjs';
 import { authenticate, adminOnly } from '../middleware/auth.js';
 import { generateToken } from '../utils/jwt.js';
-import { sendPasswordResetEmail } from '../utils/mailer.js';
+import { sendPasswordResetEmail, getEmailConfig } from '../utils/mailer.js';
 
 const prisma = new PrismaClient();
 const router = express.Router();
@@ -141,16 +141,17 @@ router.post('/forgot-password', async (req, res) => {
       },
     });
 
+    const emailCfg = await getEmailConfig();
     const protocol = req.headers['x-forwarded-proto'] || req.protocol || 'http';
     const host = req.headers['x-forwarded-host'] || req.get('host');
-    const baseUrl = (process.env.APP_URL || process.env.CLIENT_URL || `${protocol}://${host}`).replace(/\/$/, '');
+    const baseUrl = (emailCfg.appUrl || `${protocol}://${host}`).replace(/\/$/, '');
     const resetUrl = `${baseUrl}/reset-password?token=${rawToken}`;
 
     const mailResult = await sendPasswordResetEmail({ to: user.email, resetUrl });
 
     if (mailResult.previewOnly) {
       return res.json({
-        message: 'Email server (SMTP) is not configured yet. Ask your admin to reset your password or add SMTP settings in server/.env.',
+        message: 'Email server (SMTP) is not configured yet. Ask your admin to fill in Settings → Email Setup.',
         emailConfigured: false,
       });
     }

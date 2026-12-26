@@ -301,6 +301,13 @@ model AcademySettings {
   penaltyAmount      Float  @default(50)
   gracePeriod        Int    @default(7)
   maxPenalty         Float  @default(2000)
+  appUrl             String @default("")
+  smtpHost           String @default("")
+  smtpPort           Int    @default(587)
+  smtpSecure         Boolean @default(false)
+  smtpUser           String @default("")
+  smtpPass           String @default("")
+  smtpFrom           String @default("")
 }
 
 // ─── Audit Log ────────────────────────────────────────────

@@ -4,9 +4,20 @@ import path from 'path';
 import { PrismaClient } from '@prisma/client';
 import { authenticate, adminOnly } from '../middleware/auth.js';
 import { logAudit } from '../utils/auditLog.js';
+import { sendTestEmail } from '../utils/mailer.js';
 
 const prisma = new PrismaClient();
 const router = express.Router();
+
+const sanitizeSettings = (settings) => {
+    if (!settings) return settings;
+    const { smtpPass, ...rest } = settings;
+    return {
+        ...rest,
+        smtpPass: '',
+        smtpPassSet: Boolean(smtpPass || process.env.SMTP_PASS),
+    };
+};
 
 router.get('/', authenticate, adminOnly, async (req, res) => {
     try {
@@ -20,27 +31,55 @@ router.get('/', authenticate, adminOnly, async (req, res) => {
                 }
             });
         }
-        res.json(settings);
+        res.json(sanitizeSettings(settings));
     } catch (error) {
-        res.status(500).json({ error: error.message });
+        res.status(500).json({ message: error.message });
     }
 });
 
 router.put('/', authenticate, adminOnly, async (req, res) => {
     try {
+        const data = { ...req.body };
+        // Never leak synthetic field back to Prisma
+        delete data.smtpPassSet;
+        delete data.id;
+        // Preserve existing SMTP password if field left blank
+        if (data.smtpPass === '' || data.smtpPass === undefined || data.smtpPass === null) {
+            delete data.smtpPass;
+        }
+        if (data.smtpPort !== undefined) {
+            data.smtpPort = Number(data.smtpPort) || 587;
+        }
+        if (data.smtpSecure !== undefined) {
+            data.smtpSecure = Boolean(data.smtpSecure);
+        }
+
         let settings = await prisma.academySettings.findFirst();
         if (settings) {
             settings = await prisma.academySettings.update({
                 where: { id: settings.id },
-                data: req.body
+                data
             });
         } else {
-            settings = await prisma.academySettings.create({ data: req.body });
+            settings = await prisma.academySettings.create({ data });
         }
-        await logAudit(req.user.id, 'UPDATE', 'AcademySettings', settings.id, { name: settings.name });
-        res.json(settings);
+        await logAudit(req.user.id, 'UPDATE', 'AcademySettings', settings.id, { name: settings.name, updatedEmailSettings: Boolean(req.body.smtpHost || req.body.smtpUser) });
+        res.json(sanitizeSettings(settings));
     } catch (error) {
-        res.status(500).json({ error: error.message });
+        res.status(500).json({ message: error.message });
+    }
+});
+
+router.post('/test-email', authenticate, adminOnly, async (req, res) => {
+    try {
+        const to = (req.body?.to || req.user.email || '').trim();
+        if (!to) {
+            return res.status(400).json({ message: 'Please enter a recipient email address.' });
+        }
+        await sendTestEmail({ to });
+        res.json({ message: `Test email sent successfully to ${to}! Check your inbox.` });
+    } catch (error) {
+        res.status(500).json({ message: error.message || 'Failed to send test email. Check your Gmail & 16-char App Password.' });
     }
 });
 
