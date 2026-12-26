@@ -1,7 +1,7 @@
 import React, { useState, useMemo } from 'react';
 import { useApp } from '../../contexts/AppContext';
 import { api } from '../../services/api';
-import { Search, Plus, Filter, Edit, Eye, ShieldOff, KeyRound, X } from 'lucide-react';
+import { Search, Plus, Filter, Edit, Eye, ShieldOff, KeyRound, Trash2, X } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { Link } from 'react-router-dom';
 
@@ -15,6 +15,7 @@ export default function StudentManagement() {
     addStudent,
     updateStudent,
     deactivateStudent,
+    deleteStudent,
     getStudentFeeSummary,
     getStudentAttendanceSummary,
   } = useApp();
@@ -213,6 +214,21 @@ export default function StudentManagement() {
         toast.success(res?.message || `Password reset for ${student.name}`);
       } catch (error) {
         toast.error(error.message || 'Failed to reset password');
+      }
+    }
+  };
+
+  const handleDeletePermanent = async (student) => {
+    if (
+      window.confirm(
+        `PERMANENTLY DELETE "${student.name}" (${student.enrollmentNo || student.email})?\n\nThis will permanently remove their login account, fee payments, attendance records, test marks, and uploaded documents. This action cannot be undone.`
+      )
+    ) {
+      try {
+        const res = await deleteStudent(student.id);
+        toast.success(res?.message || `Student "${student.name}" permanently deleted`);
+      } catch (error) {
+        toast.error(error.message || 'Failed to delete student');
       }
     }
   };
@@ -426,9 +442,16 @@ export default function StudentManagement() {
                         <button
                           onClick={() => handleDeactivate(student.id)}
                           title="Toggle Active Status"
-                          className="p-1 text-gray-500 hover:text-red-600 hover:bg-gray-100 rounded"
+                          className="p-1 text-gray-500 hover:text-orange-600 hover:bg-gray-100 rounded"
                         >
                           <ShieldOff size={18} />
+                        </button>
+                        <button
+                          onClick={() => handleDeletePermanent(student)}
+                          title="Delete Student Permanently"
+                          className="p-1 text-gray-500 hover:text-red-600 hover:bg-red-50 rounded"
+                        >
+                          <Trash2 size={18} />
                         </button>
                       </div>
                     </td>

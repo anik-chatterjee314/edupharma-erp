@@ -1,4 +1,6 @@
 import express from 'express';
+import fs from 'fs';
+import path from 'path';
 import { PrismaClient } from '@prisma/client';
 import { authenticate, adminOnly } from '../middleware/auth.js';
 import { logAudit } from '../utils/auditLog.js';
@@ -111,16 +113,19 @@ router.post('/subjects', authenticate, adminOnly, async (req, res) => {
 // Delete course
 router.delete('/courses/:id', authenticate, adminOnly, async (req, res) => {
     try {
-        // Check if course has students
         const count = await prisma.student.count({ where: { courseId: req.params.id } });
         if (count > 0) {
-            return res.status(400).json({ error: 'Cannot delete course with enrolled students' });
+            return res.status(400).json({ message: 'Cannot delete course with enrolled students' });
+        }
+        const materialCount = await prisma.studyMaterial.count({ where: { courseId: req.params.id } });
+        if (materialCount > 0) {
+            return res.status(400).json({ message: 'Cannot delete course that has study materials attached' });
         }
         await prisma.course.delete({ where: { id: req.params.id } });
         await logAudit(req.user.id, 'DELETE', 'Course', req.params.id, {});
         res.json({ message: 'Course deleted successfully' });
     } catch (error) {
-        res.status(500).json({ error: error.message });
+        res.status(500).json({ message: error.message || 'Failed to delete course' });
     }
 });
 
@@ -129,24 +134,86 @@ router.delete('/batches/:id', authenticate, adminOnly, async (req, res) => {
     try {
         const count = await prisma.student.count({ where: { batchId: req.params.id } });
         if (count > 0) {
-            return res.status(400).json({ error: 'Cannot delete batch with enrolled students' });
+            return res.status(400).json({ message: 'Cannot delete batch with enrolled students' });
+        }
+        const testCount = await prisma.test.count({ where: { batchId: req.params.id } });
+        const materialCount = await prisma.studyMaterial.count({ where: { batchId: req.params.id } });
+        if (testCount > 0 || materialCount > 0) {
+            return res.status(400).json({ message: 'Cannot delete batch with existing tests or study materials' });
         }
         await prisma.batch.delete({ where: { id: req.params.id } });
         await logAudit(req.user.id, 'DELETE', 'Batch', req.params.id, {});
         res.json({ message: 'Batch deleted successfully' });
     } catch (error) {
-        res.status(500).json({ error: error.message });
+        res.status(500).json({ message: error.message || 'Failed to delete batch' });
     }
 });
 
-// Delete subject
+// Delete subject (supports ?force=true to cascade delete linked tests, attendance, and materials)
 router.delete('/subjects/:id', authenticate, adminOnly, async (req, res) => {
     try {
-        await prisma.subject.delete({ where: { id: req.params.id } });
-        await logAudit(req.user.id, 'DELETE', 'Subject', req.params.id, {});
-        res.json({ message: 'Subject deleted successfully' });
+        const { id } = req.params;
+        const force = req.query.force === 'true';
+
+        const subject = await prisma.subject.findUnique({ where: { id } });
+        if (!subject) {
+            return res.status(404).json({ message: 'Subject not found' });
+        }
+
+        const [testCount, attendanceCount, materialCount] = await Promise.all([
+            prisma.test.count({ where: { subjectId: id } }),
+            prisma.attendance.count({ where: { subjectId: id } }),
+            prisma.studyMaterial.count({ where: { subjectId: id } }),
+        ]);
+
+        const totalLinked = testCount + attendanceCount + materialCount;
+        if (totalLinked > 0 && !force) {
+            return res.status(409).json({
+                message: `This subject is linked to ${testCount} test(s), ${attendanceCount} attendance record(s), and ${materialCount} study material(s).`,
+                requiresForce: true,
+                counts: { tests: testCount, attendance: attendanceCount, materials: materialCount },
+            });
+        }
+
+        // Remove linked study material files from disk if force deleting
+        if (materialCount > 0) {
+            const materials = await prisma.studyMaterial.findMany({
+                where: { subjectId: id },
+                select: { filePath: true },
+            });
+            for (const mat of materials) {
+                if (mat.filePath) {
+                    const abs = path.resolve(mat.filePath);
+                    if (fs.existsSync(abs)) {
+                        try { fs.unlinkSync(abs); } catch {}
+                    }
+                }
+            }
+        }
+
+        await prisma.$transaction(async (tx) => {
+            await tx.attendance.deleteMany({ where: { subjectId: id } });
+            const tests = await tx.test.findMany({ where: { subjectId: id }, select: { id: true } });
+            const testIds = tests.map(t => t.id);
+            if (testIds.length > 0) {
+                await tx.mark.deleteMany({ where: { testId: { in: testIds } } });
+                await tx.test.deleteMany({ where: { id: { in: testIds } } });
+            }
+            await tx.studyMaterial.deleteMany({ where: { subjectId: id } });
+            await tx.subject.delete({ where: { id } });
+        });
+
+        await logAudit(req.user.id, 'DELETE', 'Subject', id, {
+            name: subject.name,
+            forced: force,
+            deletedTests: testCount,
+            deletedAttendance: attendanceCount,
+            deletedMaterials: materialCount,
+        });
+
+        res.json({ message: `Subject "${subject.name}" deleted successfully` });
     } catch (error) {
-        res.status(500).json({ error: error.message });
+        res.status(500).json({ message: error.message || 'Failed to delete subject' });
     }
 });
 

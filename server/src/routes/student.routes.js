@@ -1,4 +1,6 @@
 import express from 'express';
+import fs from 'fs';
+import path from 'path';
 import { PrismaClient } from '@prisma/client';
 import bcrypt from 'bcryptjs';
 import { authenticate, adminOnly } from '../middleware/auth.js';
@@ -300,6 +302,50 @@ router.post('/:id/reset-password', authenticate, adminOnly, async (req, res) => 
     });
   } catch (error) {
     res.status(500).json({ message: 'Server error', error: error.message });
+  }
+});
+
+router.delete('/:id', authenticate, adminOnly, async (req, res) => {
+  try {
+    const student = await prisma.student.findUnique({
+      where: { id: req.params.id },
+      include: { documents: { select: { filePath: true } } }
+    });
+    if (!student) return res.status(404).json({ message: 'Student not found' });
+
+    // Delete uploaded document files from disk
+    for (const doc of student.documents || []) {
+      if (doc.filePath) {
+        const abs = path.resolve(doc.filePath);
+        if (fs.existsSync(abs)) {
+          try { fs.unlinkSync(abs); } catch {}
+        }
+      }
+    }
+
+    // Delete profile photo from disk if local file
+    if (student.profilePhoto && student.profilePhoto.startsWith('/uploads/')) {
+      const photoPath = path.resolve(process.cwd(), student.profilePhoto.replace(/^\//, ''));
+      if (fs.existsSync(photoPath)) {
+        try { fs.unlinkSync(photoPath); } catch {}
+      }
+    }
+
+    await prisma.$transaction(async (tx) => {
+      await tx.auditLog.deleteMany({ where: { userId: student.userId } });
+      await tx.student.delete({ where: { id: student.id } });
+      await tx.user.delete({ where: { id: student.userId } });
+    });
+
+    await logAudit(req.user.id, 'DELETE', 'Student', student.id, {
+      name: student.name,
+      email: student.email,
+      enrollmentNo: student.enrollmentNo,
+    });
+
+    res.json({ message: `Student "${student.name}" permanently deleted.` });
+  } catch (error) {
+    res.status(500).json({ message: error.message || 'Failed to delete student' });
   }
 });
 

@@ -154,6 +154,17 @@ export const AppProvider = ({ children }) => {
     return result;
   }, []);
 
+  const deleteStudent = useCallback(async (id) => {
+    const result = await api.delete(`/students/${id}`);
+    setStudents(prev => prev.filter(s => s.id !== id));
+    setPayments(prev => prev.filter(p => p.studentId !== id));
+    setAttendance(prev => prev.filter(a => a.studentId !== id));
+    setDocuments(prev => prev.filter(d => d.studentId !== id));
+    setReminders(prev => prev.filter(r => r.studentId !== id));
+    setNotifications(prev => prev.filter(n => n.studentId !== id));
+    return result;
+  }, []);
+
   const getStudentById = useCallback(async (id) => {
     return api.get(`/students/${id}`);
   }, []);
@@ -522,7 +533,7 @@ export const AppProvider = ({ children }) => {
     studyMaterials, income, expenses, reminders, notifications,
 
     // Student CRUD
-    addStudent, updateStudent, deactivateStudent, getStudentById,
+    addStudent, updateStudent, deactivateStudent, deleteStudent, getStudentById,
     refreshStudents,
 
     // Payments

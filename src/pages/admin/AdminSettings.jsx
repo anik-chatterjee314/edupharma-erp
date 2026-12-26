@@ -38,7 +38,7 @@ const PasswordTab = () => {
       setNewPassword('');
       setConfirmPassword('');
     } catch (err) {
-      toast.error(err.response?.data?.message || 'Failed to change password');
+      toast.error(err.message || 'Failed to change password');
     } finally {
       setLoading(false);
     }
@@ -141,7 +141,7 @@ const CoursesTab = () => {
       setFormData({ name: '', fullName: '', duration: '' });
       loadAllData();
     } catch (err) {
-      toast.error(err.response?.data?.message || 'Failed to add course');
+      toast.error(err.message || 'Failed to add course');
     } finally {
       setLoading(false);
     }
@@ -154,7 +154,7 @@ const CoursesTab = () => {
       toast.success('Course deleted');
       loadAllData();
     } catch (err) {
-      toast.error(err.response?.data?.message || 'Failed to delete course');
+      toast.error(err.message || 'Failed to delete course');
     }
   };
 
@@ -224,7 +224,7 @@ const BatchesTab = () => {
       setFormData({ name: '', year: '', section: '' });
       loadAllData();
     } catch (err) {
-      toast.error(err.response?.data?.message || 'Failed to add batch');
+      toast.error(err.message || 'Failed to add batch');
     } finally {
       setLoading(false);
     }
@@ -237,7 +237,7 @@ const BatchesTab = () => {
       toast.success('Batch deleted');
       loadAllData();
     } catch (err) {
-      toast.error(err.response?.data?.message || 'Failed to delete batch');
+      toast.error(err.message || 'Failed to delete batch');
     }
   };
 
@@ -307,7 +307,7 @@ const SubjectsTab = () => {
       setFormData({ name: '', code: '' });
       loadAllData();
     } catch (err) {
-      toast.error(err.response?.data?.message || 'Failed to add subject');
+      toast.error(err.message || 'Failed to add subject');
     } finally {
       setLoading(false);
     }
@@ -316,11 +316,32 @@ const SubjectsTab = () => {
   const handleDelete = async (id) => {
     if (!window.confirm('Are you sure you want to delete this subject?')) return;
     try {
-      await api.delete(`/settings/subjects/${id}`);
-      toast.success('Subject deleted');
+      const token = localStorage.getItem('edupharma_token');
+      const res = await fetch(`/api/settings/subjects/${id}`, {
+        method: 'DELETE',
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      });
+      const data = await res.json().catch(() => ({}));
+
+      if (res.status === 409 && data.requiresForce) {
+        const confirmForce = window.confirm(
+          `${data.message}\n\nDo you want to permanently delete this subject AND all linked tests, marks, attendance records, and study materials?`
+        );
+        if (!confirmForce) return;
+        await api.delete(`/settings/subjects/${id}?force=true`);
+        toast.success('Subject and all linked records deleted');
+        loadAllData();
+        return;
+      }
+
+      if (!res.ok) {
+        throw new Error(data.message || data.error || 'Failed to delete subject');
+      }
+
+      toast.success(data.message || 'Subject deleted');
       loadAllData();
     } catch (err) {
-      toast.error(err.response?.data?.message || 'Failed to delete subject');
+      toast.error(err.message || 'Failed to delete subject');
     }
   };
 
