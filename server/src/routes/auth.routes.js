@@ -1,8 +1,10 @@
 import express from 'express';
+import crypto from 'crypto';
 import { PrismaClient } from '@prisma/client';
 import bcrypt from 'bcryptjs';
 import { authenticate, adminOnly } from '../middleware/auth.js';
 import { generateToken } from '../utils/jwt.js';
+import { sendPasswordResetEmail } from '../utils/mailer.js';
 
 const prisma = new PrismaClient();
 const router = express.Router();
@@ -114,14 +116,92 @@ router.post('/login', async (req, res) => {
 // ─── Forgot Password ─────────────────────────────────────
 router.post('/forgot-password', async (req, res) => {
   try {
-    const { email } = req.body;
-    const user = await prisma.user.findUnique({ where: { email: email.toLowerCase().trim() } });
-    if (!user) {
-      return res.status(404).json({ message: 'No account found with this email' });
+    const email = (req.body?.email || '').toLowerCase().trim();
+    if (!email) {
+      return res.status(400).json({ message: 'Email is required' });
     }
-    // In production, send a real email with reset token
-    res.json({ message: 'If an account exists with this email, a reset link has been sent.' });
+
+    const user = await prisma.user.findUnique({ where: { email } });
+    // Always respond consistently to avoid leaking which emails exist
+    const genericMsg = 'If an account exists with this email, a password reset link has been sent.';
+
+    if (!user || !user.isActive) {
+      return res.json({ message: genericMsg });
+    }
+
+    const rawToken = crypto.randomBytes(32).toString('hex');
+    const hashedToken = crypto.createHash('sha256').update(rawToken).digest('hex');
+    const expiry = new Date(Date.now() + 60 * 60 * 1000); // 1 hour
+
+    await prisma.user.update({
+      where: { id: user.id },
+      data: {
+        resetToken: hashedToken,
+        resetTokenExpiry: expiry,
+      },
+    });
+
+    const protocol = req.headers['x-forwarded-proto'] || req.protocol || 'http';
+    const host = req.headers['x-forwarded-host'] || req.get('host');
+    const baseUrl = (process.env.APP_URL || process.env.CLIENT_URL || `${protocol}://${host}`).replace(/\/$/, '');
+    const resetUrl = `${baseUrl}/reset-password?token=${rawToken}`;
+
+    const mailResult = await sendPasswordResetEmail({ to: user.email, resetUrl });
+
+    if (mailResult.previewOnly) {
+      return res.json({
+        message: 'Email server (SMTP) is not configured yet. Ask your admin to reset your password or add SMTP settings in server/.env.',
+        emailConfigured: false,
+      });
+    }
+
+    res.json({ message: genericMsg, emailConfigured: true });
   } catch (error) {
+    console.error('Forgot password error:', error);
+    res.status(500).json({ message: 'Failed to send reset email. Please check SMTP settings or contact your admin.' });
+  }
+});
+
+// ─── Reset Password (via email token) ────────────────────
+router.post('/reset-password', async (req, res) => {
+  try {
+    const { token, password } = req.body || {};
+
+    if (!token || !password) {
+      return res.status(400).json({ message: 'Reset token and new password are required' });
+    }
+
+    if (password.length < 6) {
+      return res.status(400).json({ message: 'Password must be at least 6 characters' });
+    }
+
+    const hashedToken = crypto.createHash('sha256').update(String(token)).digest('hex');
+
+    const user = await prisma.user.findFirst({
+      where: {
+        resetToken: hashedToken,
+        resetTokenExpiry: { gt: new Date() },
+      },
+    });
+
+    if (!user) {
+      return res.status(400).json({ message: 'This reset link is invalid or has expired. Please request a new one.' });
+    }
+
+    const hashedPassword = await bcrypt.hash(password, 12);
+    await prisma.user.update({
+      where: { id: user.id },
+      data: {
+        password: hashedPassword,
+        passwordSet: true,
+        resetToken: null,
+        resetTokenExpiry: null,
+      },
+    });
+
+    res.json({ message: 'Password reset successfully! You can now log in.' });
+  } catch (error) {
+    console.error('Reset password error:', error);
     res.status(500).json({ message: 'Server error', error: error.message });
   }
 });

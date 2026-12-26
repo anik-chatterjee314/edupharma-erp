@@ -1,14 +1,17 @@
 import React, { useState } from 'react';
-import { useNavigate, Link } from 'react-router-dom';
-import { Eye, EyeOff, Lock, Check } from 'lucide-react';
+import { useNavigate, useSearchParams, Link } from 'react-router-dom';
+import { Eye, EyeOff, Lock, AlertCircle } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { Button } from '../../components/ui';
 
 const ResetPassword = () => {
+  const [searchParams] = useSearchParams();
+  const token = searchParams.get('token') || '';
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
   const navigate = useNavigate();
 
   const calculateStrength = (pass) => {
@@ -21,7 +24,7 @@ const ResetPassword = () => {
   };
 
   const strength = calculateStrength(password);
-  
+
   const getStrengthColor = () => {
     if (strength === 0) return 'bg-gray-200';
     if (strength === 1) return 'bg-red-500';
@@ -38,36 +41,78 @@ const ResetPassword = () => {
     return 'Strong';
   };
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
-    if (password !== confirmPassword) {
-      toast.error('Passwords do not match');
+    setError('');
+
+    if (!token) {
+      setError('Invalid reset link. Please request a new password reset email.');
       return;
     }
-    if (strength < 2) {
-      toast.error('Please choose a stronger password');
+
+    if (password.length < 6) {
+      setError('Password must be at least 6 characters.');
+      return;
+    }
+
+    if (password !== confirmPassword) {
+      setError('Passwords do not match.');
       return;
     }
 
     setLoading(true);
-    // Simulate API call
-    setTimeout(() => {
-      setLoading(false);
-      toast.success('Password successfully reset!');
+    try {
+      const res = await fetch('/api/auth/reset-password', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token, password }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.message || 'Failed to reset password');
+      }
+      toast.success('Password successfully reset! You can now sign in.');
       navigate('/login');
-    }, 1000);
+    } catch (err) {
+      setError(err.message || 'Failed to reset password');
+    } finally {
+      setLoading(false);
+    }
   };
+
+  if (!token) {
+    return (
+      <div className="text-center py-6">
+        <div className="mx-auto flex items-center justify-center h-12 w-12 rounded-full bg-red-100 mb-4">
+          <AlertCircle className="h-6 w-6 text-red-600" />
+        </div>
+        <h3 className="text-lg font-semibold text-gray-900 mb-2">Invalid reset link</h3>
+        <p className="text-sm text-gray-500 mb-6">
+          This password reset link is missing a valid token. Please request a new link.
+        </p>
+        <Link to="/forgot-password" className="text-sm font-medium text-primary-600 hover:text-primary-500">
+          Request a new reset link →
+        </Link>
+      </div>
+    );
+  }
 
   return (
     <div>
       <div className="mb-6 text-center">
         <h3 className="text-xl font-semibold text-gray-900">Set new password</h3>
         <p className="text-sm text-gray-500 mt-2">
-          Your new password must be different to previously used passwords.
+          Create a new password for your EduPharma ERP account (minimum 6 characters).
         </p>
       </div>
 
       <form onSubmit={handleSubmit} className="space-y-5">
+        {error && (
+          <div className="bg-red-50 border border-red-200 text-red-600 text-sm px-4 py-3 rounded-lg">
+            {error}
+          </div>
+        )}
+
         <div>
           <label className="block text-sm font-medium text-gray-700 mb-1">
             New Password
@@ -79,7 +124,7 @@ const ResetPassword = () => {
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               className="w-full pl-4 pr-10 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary-500 focus:border-primary-500 outline-none transition-shadow"
-              placeholder="••••••••"
+              placeholder="Minimum 6 characters"
             />
             <button
               type="button"
@@ -89,7 +134,7 @@ const ResetPassword = () => {
               {showPassword ? <EyeOff className="h-5 w-5" /> : <Eye className="h-5 w-5" />}
             </button>
           </div>
-          
+
           {password.length > 0 && (
             <div className="mt-2">
               <div className="flex gap-1 mb-1">
@@ -108,12 +153,12 @@ const ResetPassword = () => {
             Confirm Password
           </label>
           <input
-            type="password"
+            type={showPassword ? 'text' : 'password'}
             required
             value={confirmPassword}
             onChange={(e) => setConfirmPassword(e.target.value)}
             className={`w-full px-4 py-2 border rounded-lg focus:ring-2 focus:ring-primary-500 focus:border-primary-500 outline-none transition-shadow ${confirmPassword && password !== confirmPassword ? 'border-red-300 focus:border-red-500 focus:ring-red-500' : 'border-gray-300'}`}
-            placeholder="••••••••"
+            placeholder="Re-enter your password"
           />
           {confirmPassword && password !== confirmPassword && (
             <p className="mt-1 text-xs text-red-600">Passwords do not match</p>
@@ -123,7 +168,7 @@ const ResetPassword = () => {
         <Button type="submit" variant="primary" className="w-full" loading={loading} icon={Lock}>
           Reset Password
         </Button>
-        
+
         <div className="text-center mt-4">
           <Link to="/login" className="text-sm font-medium text-gray-600 hover:text-gray-900">
             Back to log in
